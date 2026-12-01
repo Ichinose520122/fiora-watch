@@ -355,7 +355,9 @@ async function playbackSettings(save = false) {
       maxGiB: Number($(`cache-${provider}-capacity`).value),
       ttlHours: Number($(`cache-${provider}-retention`).value),
     }]));
-    const result = await api('/api/settings/playback', save ? { prefetch: $('relay-prefetch').checked, relayCache } : undefined);
+    const result = await api('/api/settings/playback', save ? { prefetch: $('relay-prefetch').checked, prefetchMinutes: Number($('prefetch-minutes').value), bufferWaitSeconds: Number($('buffer-wait-seconds').value), relayCache } : undefined);
+    $('buffer-wait-seconds').value = String(result.bufferWaitSeconds ?? 20);
+    $('prefetch-minutes').value = String(result.prefetchMinutes ?? 5);
     $('relay-prefetch').checked = result.prefetch !== false;
     for (const provider of cacheProviders) {
       const settings = result.relayCache?.[provider];

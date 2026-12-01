@@ -327,6 +327,113 @@ async function fixture(t, overrides = {}) {
   return { instance, call, config, login, counts: () => ({ listCalls, fileCalls }) };
 }
 
+test('room clock waits for each buffering tab, resumes after recovery, and rejects obsolete reports', async t => {
+  const { instance, call, login } = await fixture(t);
+  const owner = await login(true), viewer = await login(false);
+  const a = randomUUID(), b = randomUUID();
+  await call('/api/media', owner, { revision: 0, mode: 'online', url: 'fixture' });
+  const roomState = instance.store.room(room);
+  roomState.updatedAt = Date.now() - 10000;
+  const first = await call('/api/events?client=' + a, owner);
+  const second = await call('/api/events?client=' + b, viewer);
+  const report = async (cookie, client, waiting) => (await (await call('/api/buffering', cookie,
+    { client, revision: 1, mediaVersion: 1, at: 9, waiting })).json()).accepted;
+  try {
+    assert.equal(await report(owner, b, true), false);
+    assert.equal(await report(owner, a, true), true);
+    assert.equal(await report(viewer, b, true), true);
+    assert.equal(roomState.position, 9);
+    assert.equal(roomState.buffering, true);
+    assert.equal(await report(owner, a, false), true);
+    assert.equal(roomState.buffering, true);
+    assert.equal(await report(viewer, b, false), true);
+    assert.equal(roomState.buffering, false);
+    assert.ok(Date.now() - roomState.updatedAt < 1000);
+    await report(owner, a, true);
+    await call('/api/control', owner, { action: 'pause', mediaVersion: 1, revision: 1 });
+    assert.equal(await report(owner, a, false), false);
+    assert.equal(roomState.buffering, false);
+    assert.equal(roomState.paused, true);
+  } finally { await first.body.cancel(); await second.body.cancel(); }
+});
+
+test('server prefetch persists a two to five minute window and rejects invalid changes', async t => {
+  const { call, login } = await fixture(t);
+  const admin = await login(true);
+  const url = '/api/settings/playback';
+  assert.equal((await (await call(url, admin)).json()).prefetchMinutes, 5);
+  assert.equal((await call(url, admin, { prefetchMinutes: 2 })).status, 200);
+  assert.equal((await call(url, admin, { prefetchMinutes: 6 })).status, 400);
+  assert.equal((await (await call(url, admin)).json()).prefetchMinutes, 2);
+});
+
+test('one continuously buffering tab cannot renew past its configured deadline', async t => {
+  const { call, login, instance } = await fixture(t);
+  const owner = await login(true), client = randomUUID();
+  const settings = '/api/settings/playback';
+  assert.equal((await (await call(settings, owner)).json()).bufferWaitSeconds, 20);
+  for (const value of [14, 31, 20.5]) assert.equal((await call(settings, owner, { bufferWaitSeconds: value })).status, 400);
+  for (const value of [30, 15]) assert.equal((await call(settings, owner, { bufferWaitSeconds: value })).status, 200);
+  await call('/api/media', owner, { revision: 0, mode: 'online', url: 'fixture' });
+  const stream = await call('/api/events?client=' + client, owner);
+  const report = async () => (await (await call('/api/buffering', owner, { client, revision: 1, mediaVersion: 1, waiting: true, at: 0 })).json()).accepted;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  try {
+    assert.equal(await report(), true);
+    now += 10000;
+    assert.equal(await report(), true);
+    now += 5000;
+    assert.equal(await report(), false);
+    assert.equal(instance.store.room(room).buffering, false);
+    assert.equal(instance.store.room(room).paused, false);
+  } finally { await stream.body.cancel(); }
+});
+
+test('room queue preserves the current movie, starts any selected item, then advances in order', async t => {
+  const { call, login } = await fixture(t, { resolve: async title => ({ title, kind: 'mp4', url: 'https://cdn.example.com/movie.mp4' }) });
+  const owner = await login(true), viewer = await login(false);
+  const select = body => call('/api/media', owner, body);
+  const state = async () => (await call('/api/state', viewer)).json();
+  await select({ mode: 'online', url: 'Current', revision: 0 });
+  for (const url of ['First', 'Second', 'First']) assert.equal((await select({ mode: 'enqueue', url })).status, 200);
+  let current = await state();
+  assert.equal(current.media.title, 'Current');
+  assert.equal(current.revision, 1);
+  assert.deepEqual(current.playlist.map(item => item.title), ['First', 'Second']);
+  const choice = { mode: 'queued', id: current.playlist[1].id, revision: 1 };
+  assert.equal((await call('/api/media', viewer, choice)).status, 403);
+  assert.equal((await select(choice)).status, 200);
+  assert.equal((await select(choice)).status, 400);
+  current = await state();
+  assert.equal(current.media.title, 'Second');
+  assert.deepEqual(current.playlist.map(item => item.title), ['First']);
+  assert.equal((await call('/api/control', owner, { action: 'ended', revision: current.revision, mediaVersion: current.mediaVersion, position: 90 })).status, 200);
+  current = await state();
+  assert.equal(current.media.title, 'First');
+  assert.equal(current.paused, false);
+  assert.deepEqual(current.playlist, []);
+});
+
+test('failed resolution of a queued item keeps the current movie and the queued item', async t => {
+  let fail = false;
+  const { call, login } = await fixture(t, { resolve: async title => {
+    if (fail) throw new Error('unavailable');
+    return { title, kind: 'mp4', url: 'https://cdn.example.com/movie.mp4' };
+  } });
+  const owner = await login(true);
+  const select = body => call('/api/media', owner, body);
+  await select({ mode: 'online', url: 'Current', revision: 0 });
+  await select({ mode: 'enqueue', url: 'Upcoming' });
+  const before = await (await call('/api/state', owner)).json();
+  fail = true;
+  assert.equal((await select({ mode: 'queued', id: before.playlist[0].id, revision: before.revision })).status, 400);
+  const after = await (await call('/api/state', owner)).json();
+  assert.deepEqual(after.playlist, before.playlist);
+  assert.deepEqual(after.media, before.media);
+  assert.equal(after.revision, before.revision);
+});
+
 test('delivery setting requires admin/CSRF, persists and applies only to the next media selection', async t => {
   const { instance, call, config, login } = await fixture(t); const admin = await login(true); const viewer = await login(false);
   assert.equal((await call('/api/settings/playback', viewer)).status, 403);

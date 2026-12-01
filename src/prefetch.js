@@ -85,7 +85,7 @@ export class RelayPrefetch {
     this.indexes.set(offsets, { media, lane, segments, singleTrack });
   }
 
-  ahead(media, url, range, position) {
+  ahead(media, url, range, position, seconds = 300) {
     const key = JSON.stringify([url, range || '']);
     for (const [offsets, index] of this.indexes) {
       if (index.media !== media || (index.singleTrack && index.lane !== url)) continue;
@@ -94,7 +94,7 @@ export class RelayPrefetch {
       const tasks = [];
       for (let n = i + 1; n < index.segments.length && tasks.length < 256; n++) {
         const segment = index.segments[n];
-        if (segment.time >= position + 300) break;
+        if (segment.time >= position + seconds) break;
         if (segment.time >= position) tasks.push(segment);
       }
       return { lane: index.lane, tasks };

@@ -53,6 +53,8 @@ export function createApp(config, dependencies = {}) {
   const relayCache = new RelayCache({ directory: path.join(config.dataDir, 'relay-cache'), settings: () => cachePolicies(store.data.settings?.relayCache) });
   const prefetch = new RelayPrefetch(() => relayStreams.size > 0);
   const prefetchEnabled = () => store.data.settings?.prefetch !== false;
+  const bufferWaitSeconds = () => store.data.settings?.bufferWaitSeconds ?? 20;
+  const prefetchMinutes = () => store.data.settings?.prefetchMinutes ?? 5;
   let bufferedMp4Streams = 0;
   async function forwardMedia(response, res, media, range) {
     // Native players commonly use an open-ended GET. Read ahead on that same
@@ -64,7 +66,7 @@ export function createApp(config, dependencies = {}) {
     finally { bufferedMp4Streams--; }
   }
   const playbackSettings = () => {
-    return { delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: prefetchEnabled(), relayCache: cacheSettings(store.data.settings?.relayCache), cacheUsage: relayCache.stats() };
+    return { delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: prefetchEnabled(), prefetchMinutes: prefetchMinutes(), bufferWaitSeconds: bufferWaitSeconds(), relayCache: cacheSettings(store.data.settings?.relayCache), cacheUsage: relayCache.stats() };
   };
   const refreshing = new Map();
   const invitationUpdates = new Map();
@@ -122,7 +124,11 @@ export function createApp(config, dependencies = {}) {
     const settings = req.body?.relayCache === undefined ? cacheSettings(store.data.settings?.relayCache) : updateCacheSettings(store.data.settings?.relayCache, req.body.relayCache);
     const enabled = req.body?.prefetch ?? prefetchEnabled();
     if (typeof enabled !== 'boolean') throw new Error('预取开关无效');
-    store.data.settings = { ...store.data.settings, delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: enabled, relayCache: settings };
+    const minutes = req.body?.prefetchMinutes ?? prefetchMinutes();
+    if (!Number.isInteger(minutes) || minutes < 2 || minutes > 5) throw new Error('预取时长应为 2 至 5 分钟');
+    const seconds = req.body?.bufferWaitSeconds ?? bufferWaitSeconds();
+    if (!Number.isInteger(seconds) || seconds < 15 || seconds > 30) throw new Error('缓冲等待上限应为 15 至 30 秒');
+    store.data.settings = { ...store.data.settings, bufferWaitSeconds: seconds, prefetchMinutes: minutes, delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: enabled, relayCache: settings };
     prefetch.cancel();
     store.save(); await relayCache.prune(); res.json(playbackSettings());
   });
@@ -182,8 +188,8 @@ export function createApp(config, dependencies = {}) {
     return [...seen.values()];
   };
   const snapshot = (room, session, grant) => {
-    const { youtubeDelivery, openedInvitations, ...state } = room;
-    return { ...state, media: publicMedia(room), serverTime: Date.now(), user: session.user, canControl: grant.canControl, fioraUrl: config.issuer, viewers: roomViewers(room) };
+    const { youtubeDelivery, openedInvitations, playlist = [], ...state } = room;
+    return { ...state, playlist: playlist.map(({ id, title }) => ({ id, title })), media: publicMedia(room), serverTime: Date.now(), user: session.user, canControl: grant.canControl, fioraUrl: config.issuer, viewers: roomViewers(room) };
   };
   const publish = room => {
     for (const stream of streams) if (stream.room.id === room.id) stream.res.write(`data: ${JSON.stringify(snapshot(room, stream.session, stream.grant))}\n\n`);
@@ -229,7 +235,7 @@ export function createApp(config, dependencies = {}) {
     }
     response.once('end', () => {
       if (!valid()) return;
-      const plan = prefetch.ahead(media, url, range, position(room)) ||
+      const plan = prefetch.ahead(media, url, range, position(room), prefetchMinutes() * 60) ||
         (media.kind === 'mp4' && { lane: url, tasks: mp4Ahead(url, range, contentRange) });
       if (!plan) return;
       prefetch.queue(room, plan.lane, plan.tasks, valid, (task, interrupt) => {
@@ -432,32 +438,109 @@ export function createApp(config, dependencies = {}) {
         !/^[a-f0-9-]{36}$/.test(req.body.requestId)) throw new Error('评论或发送编号无效');
     res.json(await chat(req.grant, { action: 'send', content: req.body.content, requestId: req.body.requestId }));
   });
+  // Each tab owns a renewable hold on this media revision. A disconnected tab
+  // or a permanently broken decoder must never stop the other viewers forever.
+  function reconcileBuffering(room, now = Date.now()) {
+    if (!room.buffering) return;
+    for (const stream of streams) {
+      if (stream.room === room && stream.holdRevision === room.revision &&
+          stream.holdUntil > now && stream.grant.expires > now) return;
+    }
+    room.buffering = false;
+    room.updatedAt = Math.max(room.updatedAt, now);
+    store.save(); publish(room);
+  }
+  app.post('/api/buffering', roomAccess, (req, res) => {
+    const { client, revision, mediaVersion, waiting, at } = req.body;
+    const room = req.room;
+    const stream = [...streams].find(s => s.room === room && s.session === req.session && s.client && s.client === client);
+    if (!stream || revision !== room.revision || mediaVersion !== room.mediaVersion || room.paused || !room.media) return res.json({ accepted: false });
+    if (typeof waiting !== 'boolean' || !Number.isFinite(at) || at < 0) throw new Error('缓冲状态无效');
+    const now = Date.now();
+    if (!waiting) {
+      clearTimeout(stream.holdTimer);
+      stream.holdUntil = 0;
+      stream.holdRevision = undefined;
+      reconcileBuffering(room, now);
+    } else {
+      if (stream.holdRevision !== revision) {
+        stream.holdRevision = revision;
+        stream.holdDeadline = now + bufferWaitSeconds() * 1000;
+      }
+      stream.holdUntil = Math.min(now + 12000, stream.holdDeadline);
+      clearTimeout(stream.holdTimer);
+      if (stream.holdUntil <= now) {
+        reconcileBuffering(room, now);
+        return res.json({ accepted: false });
+      }
+      stream.holdTimer = setTimeout(() => reconcileBuffering(room), stream.holdUntil - now);
+      stream.holdTimer.unref();
+      if (!room.buffering) {
+        const clock = position(room, now);
+        room.position = Math.min(clock, Math.max(0, clock - 2, at));
+        room.buffering = true;
+        store.save(); publish(room);
+      }
+    }
+    res.json({ accepted: true });
+  });
   app.get('/api/events', roomAccess, (req, res) => {
     if (streams.size >= 100) throw new Error('影院连接数量已达上限');
     res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' }); res.flushHeaders();
     const beforeCount = roomViewers(req.room).length;
-    const stream = { res, room: req.room, session: req.session, grant: req.grant }; streams.add(stream);
+    const client = typeof req.query.client === 'string' && /^[a-f0-9-]{36}$/.test(req.query.client) ? req.query.client : undefined;
+    const stream = { res, client, room: req.room, session: req.session, grant: req.grant }; streams.add(stream);
     res.write(`data: ${JSON.stringify(snapshot(req.room, req.session, req.grant))}\n\n`);
     if (roomViewers(req.room).length !== beforeCount) {
       for (const other of streams) if (other !== stream && other.room.id === req.room.id) other.res.write(`data: ${JSON.stringify(snapshot(req.room, other.session, other.grant))}\n\n`);
     }
     req.on('close', () => {
       const prevCount = roomViewers(req.room).length;
+      clearTimeout(stream.holdTimer);
       streams.delete(stream);
+      reconcileBuffering(req.room);
       if (![...streams].some(other => other.room === req.room)) prefetch.cancel(req.room);
       else if (roomViewers(req.room).length !== prevCount) publish(req.room);
     });
   });
-  app.post('/api/control', roomAccess, (req, res) => {
+  app.post('/api/control', roomAccess, async (req, res) => {
     if (!req.grant.canControl) return res.status(403).json({ error: '此影院授权仅可观看，请从 Fiora 重新进入' });
     throttle(req.session.user.id, 120);
-    control(req.room, req.body); prefetch.cancel(req.room); store.save(); publish(req.room); res.json({ ok: true });
+    control(req.room, req.body); req.room.buffering = false; prefetch.cancel(req.room); store.save(); publish(req.room);
+    if (req.body.action === 'ended' && req.room.playlist?.length) {
+      return res.json(await playQueued(req, req.room.playlist[0], req.room.revision));
+    }
+    res.json({ ok: true });
   });
   app.post('/api/media', roomAccess, async (req, res) => {
     if (!req.grant.canControl) return res.status(403).json({ error: '此影院授权仅可观看，请从 Fiora 重新进入' });
     throttle(`media:${req.session.user.id}`, 15);
     const { revision, mode, url, fromInvite } = req.body;
     const room = req.room;
+    if (mode === 'enqueue') {
+      if (typeof url !== 'string' || !url.trim() || url.length > 4096) throw new Error('视频地址格式错误');
+      const source = url.trim();
+      const checkQueue = () => {
+        if (req.grant.expires <= Date.now()) throw new Error('影院授权已过期');
+        if (room.playlist?.some(item => item.source === source)) return false;
+        if (room.playlist?.length >= 100) throw new Error('播放队列已满（最多 100 部）');
+        return true;
+      };
+      if (checkQueue()) {
+        const media = await resolve(source, config.hosts);
+        if (checkQueue()) {
+          (room.playlist ??= []).push({ id: randomId(), source, title: String(media.title || '在线视频').slice(0, 180) });
+          store.save(); publish(room);
+          return res.json({ ok: true });
+        }
+      }
+      return res.json({ ok: true, warning: '该链接已在播放队列中' });
+    }
+    if (mode === 'queued') {
+      const item = room.playlist?.find(entry => entry.id === req.body.id);
+      if (!item) throw new Error('影片已离开队列');
+      return res.json(await playQueued(req, item, revision));
+    }
     let invitationKey;
     if (fromInvite === true) {
       if (mode !== 'online' || typeof url !== 'string' || url.length > 4096) throw new Error('邀请片源无效');
@@ -486,10 +569,30 @@ export function createApp(config, dependencies = {}) {
       }
     }
     if (media && mode === 'online') media.playbackMode = 'proxy';
+    res.json(await switchMedia(req, media));
+  });
+
+  async function playQueued(req, item, revision) {
+    const room = req.room;
+    const verify = () => {
+      if (room.revision !== revision || !room.playlist.includes(item) || req.grant.expires <= Date.now()) {
+        throw new Error('房间状态已改变，请重新选择');
+      }
+    };
+    verify();
+    const media = await resolve(item.source, config.hosts);
+    verify();
+    media.playbackMode = 'proxy';
+    room.playlist.splice(room.playlist.indexOf(item), 1);
+    return switchMedia(req, media);
+  }
+
+  async function switchMedia(req, media) {
+    const room = req.room;
     prefetch.cancel(req.room);
     for (const active of relayStreams) if (active.room === req.room.id) active.controller.abort();
     const nextRevision = room.revision + 1;
-    Object.assign(room, { media, mediaVersion: nextRevision, paused: !media, ended: false, position: 0,
+    Object.assign(room, { media, buffering: false, mediaVersion: nextRevision, paused: !media, ended: false, position: 0,
       updatedAt: Date.now() + (media ? PLAYBACK_PREROLL_MS : 0), revision: nextRevision });
     store.save(); publish(req.room);
     // Serialize cover/title changes so a slow earlier choice cannot overwrite a newer card.
@@ -504,8 +607,8 @@ export function createApp(config, dependencies = {}) {
     let warning;
     try { await update; } catch { warning = '影片已加载，Fiora 邀请卡片暂未更新'; }
     finally { if (invitationUpdates.get(req.room.id) === update) invitationUpdates.delete(req.room.id); }
-    res.json({ ok: true, ...(warning ? { warning } : {}) });
-  });
+    return { ok: true, ...(warning ? { warning } : {}) };
+  }
   registerLibraryRoutes(app, { library, requireAdmin: admin });
   app.get('/api/downloads', admin, (_req, res) => res.json({ jobs: library.jobs?.() || store.data.jobs, usedBytes: library.usedBytes(), quota: config.cacheBytes }));
   app.post('/api/downloads', admin, (req, res) => { throttle(`download:${req.session.user.id}`, 10); res.json(library.enqueue(req.body.url, req.session.user.id)); });
@@ -540,6 +643,7 @@ export function createApp(config, dependencies = {}) {
   app.use((error, _req, res, _next) => { if (!res.headersSent) res.status([401, 403, 409, 503].includes(error.status) ? error.status : 400).json({ error: String(error.message || '请求失败').slice(0, 240) }); });
   const timer = setInterval(() => {
     const now = Date.now();
+    for (const room of new Set([...streams].map(stream => stream.room))) reconcileBuffering(room, now);
     for (const active of relayStreams) if (active.grant.expires <= now) active.controller.abort();
     for (const stream of streams) {
       if (stream.grant.expires <= now) { stream.res.end(); streams.delete(stream); }

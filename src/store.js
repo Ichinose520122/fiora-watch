@@ -8,7 +8,7 @@ export class Store {
     this.data = fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : { rooms: {}, jobs: [], usedTickets: {} };
     this.data.settings = { ...this.data.settings, delivery: 'proxy', bilibiliDelivery: 'proxy' };
     // Reconnecting after a restart never unexpectedly starts playback.
-    for (const room of Object.values(this.data.rooms)) { room.paused = true; room.updatedAt = Date.now(); }
+    for (const room of Object.values(this.data.rooms)) { room.buffering = false; room.paused = true; room.updatedAt = Date.now(); }
     for (const job of this.data.jobs) {
       if (['queued', 'running'].includes(job.status)) { job.status = 'failed'; job.error = '服务重启，请重新添加下载任务'; }
     }
@@ -36,7 +36,7 @@ export class Store {
 }
 
 export function position(room, now = Date.now()) {
-  return room.position + (room.paused ? 0 : Math.max(0, now - room.updatedAt) / 1000);
+  return room.position + (room.paused || room.buffering ? 0 : Math.max(0, now - room.updatedAt) / 1000);
 }
 
 export function control(room, input, now = Date.now()) {

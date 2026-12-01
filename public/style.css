@@ -1180,6 +1180,27 @@ label {
   line-height: 1.65;
 }
 
+#queue-items {
+  padding: 0;
+  list-style: none;
+  counter-reset: watch-queue;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+#queue-items li {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .35rem 0;
+  counter-increment: watch-queue;
+}
+#queue-items li::before { content: counter(watch-queue) "."; }
+#queue-items li > span:not(.queue-grip) { flex: 1; overflow-wrap: anywhere; }
+#queue-items button { flex: none; }
+.queue-grip { cursor: grab; touch-action: none; user-select: none; padding: .5rem; }
+.queue-drop-ready { outline: 2px dashed currentColor; outline-offset: 2px; }
+.queue-drop-over { outline-style: solid; }
+
 .input-row {
   display: flex;
   gap: 10px;

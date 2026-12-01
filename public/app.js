@@ -13,6 +13,25 @@ let seekTimer; let seekSequence = 0; let seekDragging = false;
 let autoplayBlocked = false; let autoMuted = false; let startupTimer; let armStartup;
 let pendingSeek = false; let queuedPlayback; let inflightPlayback; let drainingPlayback = false;
 let prerollTimer;
+let bufferClient, bufferRequest = false, bufferedRevision, waitSince, nextReport = 0, mediaFailed = false;
+async function reportBuffering() {
+  if (!bufferClient || events?.readyState !== 1 || !state?.media || bufferRequest) return;
+  const revision = state.revision;
+  const now = performance.now();
+  const waiting = enabled && !document.hidden && !state.paused && !mediaFailed && !video.error &&
+    !video.ended && !locallySeeking && video.readyState < 3;
+  if (!waiting) waitSince = undefined;
+  else waitSince ??= now;
+  if (waiting && (now - waitSince < 750 || (bufferedRevision === revision && now < nextReport))) return;
+  if (!waiting && bufferedRevision !== revision) return;
+  bufferRequest = true;
+  try {
+    await api('/api/buffering', { client: bufferClient, revision, mediaVersion, waiting, at: video.currentTime || 0 });
+    bufferedRevision = waiting ? revision : undefined;
+    nextReport = performance.now() + 4000;
+  } catch { /* The lease expires if reports stop reaching the server. */ }
+  finally { bufferRequest = false; }
+}
 let chatCollapsed = false; let chatSeeded = false; let seenChatIds = new Set(); let unreadCount = 0; let lastUnreadPreview = '';
 let viewerSignature = '';
 const discovery = createDiscovery({ api, getState: () => state, select: selectMedia });
@@ -42,13 +61,13 @@ async function api(url, body) {
   return result;
 }
 function attempt(task) { return Promise.resolve().then(task).catch(error => notice(error.message, true)); }
-function target() { return state ? state.position + (state.paused ? 0 : Math.max(0, (state.serverTime - state.updatedAt) / 1000 + (performance.now() - receivedAt) / 1000)) : 0; }
+function target() { return state ? state.position + (state.paused || state.buffering ? 0 : Math.max(0, (state.serverTime - state.updatedAt) / 1000 + (performance.now() - receivedAt) / 1000)) : 0; }
 function startDelay() {
   if (!state?.media || state.paused) return 0;
   return Math.max(0, state.updatedAt - state.serverTime - (performance.now() - receivedAt));
 }
 function playbackStatus() {
-  $('playback-status').textContent = !state?.media ? '等待选择影片' : startDelay() > 0 ? '正在预缓冲…' : state.canControl ? '房间同步播放' : '跟随房间播放';
+  $('playback-status').textContent = !state?.media ? '等待选择影片' : state.buffering ? '等待观众缓冲…' : startDelay() > 0 ? '正在预缓冲…' : state.canControl ? '房间同步播放' : '跟随房间播放';
 }
 function replayPending() { return [queuedPlayback, inflightPlayback].some(intent => intent?.version === mediaVersion && intent.restart); }
 function synchronize({ forceSeek = false } = {}) {
@@ -64,17 +83,17 @@ function synchronize({ forceSeek = false } = {}) {
   if (forceSeek) pendingSeek = true;
   // An older room snapshot must not seek a requested replay back to the ending.
   if (replayPending()) return;
-  if (state.paused || delay > 0) video.pause();
+  if (state.paused || state.buffering || delay > 0) video.pause();
   if (video.readyState < 1 || locallySeeking) return;
   const goal = Math.min(target(), Number.isFinite(video.duration) ? video.duration : Infinity);
   const drift = Math.abs(video.currentTime - goal);
   // A stalled decoder needs time to fill its buffer. Repeated clock corrections discard that work.
-  const canCorrect = state.paused || (!video.paused && video.played?.length > 0 && !video.seeking && video.readyState >= 3);
+  const canCorrect = state.paused || state.buffering || (!video.paused && video.played?.length > 0 && !video.seeking && video.readyState >= 3);
   if (pendingSeek || (!applying && canCorrect && drift > 1.2)) {
     if (drift > 0.05) video.currentTime = goal;
     pendingSeek = false;
   }
-  if (!applying && !state.paused && !delay && enabled && video.paused && !video.ended) void playLocal();
+  if (!applying && !state.paused && !state.buffering && !delay && enabled && video.paused && !video.ended) void playLocal();
 }
 async function playLocal({ manual = false } = {}) {
   if (startDelay() > 0) return;
@@ -97,6 +116,7 @@ async function playLocal({ manual = false } = {}) {
 function loadMedia(source, { preserve = false } = {}) {
   clearTimeout(startupTimer); armStartup = undefined;
   const generation = ++sourceGeneration; activeSource = source; playAttempt += 1; applying = false;
+  mediaFailed = false; waitSince = undefined;
   pendingSeek = Boolean(source); if (!preserve) queuedPlayback = undefined;
   clearTimeout(seekTimer); seekSequence += 1; seekDragging = false; locallySeeking = false; danmaku.clear(); atomShell.reset();
   playbackStatus();
@@ -111,6 +131,7 @@ function loadMedia(source, { preserve = false } = {}) {
     if (!fallbackUsed && state?.media?.playbackMode === 'direct' && fallback && fallback !== source && new URL(fallback, location.origin).origin === location.origin) {
       fallbackUsed = true; loadMedia(fallback, { preserve: true }); notice('已自动调整播放方式，正在重新加载…'); return;
     }
+    mediaFailed = true;
     player.fail('影片暂时无法加载，请重试或更换片源。');
   };
   const kind = state.media.kind;
@@ -141,7 +162,7 @@ function loadMedia(source, { preserve = false } = {}) {
     };
     armStartup();
   }).catch(error => {
-    if (generation === sourceGeneration) { player.fail(error.message || '播放组件加载失败，请重试。'); notice(error.message || '播放组件加载失败，请重试。', true); }
+    if (generation === sourceGeneration) { mediaFailed = true; player.fail(error.message || '播放组件加载失败，请重试。'); notice(error.message || '播放组件加载失败，请重试。', true); }
   });
 }
 function renderViewers(next) {
@@ -215,7 +236,7 @@ function receive(next) {
     clearTimeout(seekTimer); seekSequence += 1; seekDragging = false; locallySeeking = false;
   }
   $('identity').textContent = next.user.name; $('logout').hidden = $('manage').hidden = false;
-  const connText = !next.media ? '等待选片' : next.paused ? '已暂停' : startDelay() > 0 ? '预缓冲中' : '同步播放中';
+  const connText = !next.media ? '等待选片' : next.paused ? '已暂停' : next.buffering ? '等待观众缓冲' : startDelay() > 0 ? '预缓冲中' : '同步播放中';
   $('connection').textContent = connText;
   if ($('connection').dataset) $('connection').dataset.state = !next.media ? 'idle' : next.paused ? 'paused' : startDelay() > 0 ? 'preroll' : 'playing';
   $('choose-source').hidden = !next.canControl;
@@ -431,6 +452,11 @@ function renderEpisodes() {
   });
 }
 async function selectMedia(media) {
+  if (media.mode === 'enqueue' && state?.canControl) {
+    const result = await api('/api/media', media);
+    receive(await api('/api/state'));
+    return result;
+  }
   if (!state?.canControl || episodeBusy || controlBusy) return;
   episodeBusy = true; renderEpisodes();
   try {
@@ -575,6 +601,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 }
 $('logout').onclick = () => attempt(async () => { await api('/api/logout', {}); events?.close(); location.replace('/'); });
 setInterval(synchronize, 1000);
+setInterval(reportBuffering, 1000);
+video.addEventListener('canplay', reportBuffering);
 setInterval(refreshChat, 2000);
 attempt(async () => {
   const fragment = new URLSearchParams(location.hash.slice(1)); const ticket = fragment.get('ticket');
@@ -598,7 +626,8 @@ attempt(async () => {
   receive(await api('/api/state')); void refreshChat();
   discoveryPanel.hidden = false;
   if (!atomShell.active) notice('已使用基础播放器，刷新可重试。', true);
-  events = new EventSource(`/api/events?room=${encodeURIComponent(room)}`);
+  bufferClient = crypto.randomUUID();
+  events = new EventSource(`/api/events?room=${encodeURIComponent(room)}&client=${bufferClient}`);
   let disconnectTimer;
   events.onopen = () => { $('connection').textContent = '正在同步'; };
   events.onmessage = event => {

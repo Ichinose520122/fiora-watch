@@ -99,7 +99,11 @@
             </form>
             <form id="playback-settings-form">
               <p class="field-note">在线视频通过影院服务器中继。</p>
-              <label><input type="checkbox" id="relay-prefetch" checked> 服务器提前预取最多 5 分钟</label>
+              <label><input type="checkbox" id="relay-prefetch" checked> 服务器提前预取</label>
+              <label for="buffer-wait-seconds">单个观众缓冲等待上限（秒）</label>
+              <input id="buffer-wait-seconds" type="number" min="15" max="30" step="1" value="20" required>
+              <label for="prefetch-minutes">预取时长</label>
+              <select id="prefetch-minutes"><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="4">4 分钟</option><option value="5" selected>5 分钟</option></select>
               <p class="field-note">中继播放时优先满足观众请求，再预取当前清晰度的后续片段。使用下方各来源的缓存配额。</p>
               <fieldset class="relay-cache-settings">
                 <legend>Bilibili 缓存</legend>

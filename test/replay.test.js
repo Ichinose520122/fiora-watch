@@ -78,6 +78,17 @@ function fixture({ canControl = true, duration = 60 } = {}) {
   };
 }
 
+test('buffering snapshot freezes the browser clock and pauses playback until release', async () => {
+  const f = fixture(); await flush();
+  f.receive(f.state({ position: 12, serverTime: 8000, updatedAt: 1000, buffering: true }));
+  assert.equal(vm.runInContext('target()', f.context), 12);
+  assert.equal(f.video.paused, true);
+  f.receive(f.state({ position: 12, serverTime: 8100, updatedAt: 8100, buffering: false }));
+  await flush();
+  assert.equal(vm.runInContext('target()', f.context), 12);
+  assert.equal(f.video.paused, false);
+});
+
 test('fresh players start at 80 percent and late snapshots cannot rewind the room', () => {
   const f = fixture();
   assert.equal(f.video.volume, 0.8);

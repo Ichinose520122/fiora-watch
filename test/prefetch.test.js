@@ -48,3 +48,13 @@ test('new demand preempts an active speculative fetch and seek drops the old que
     assert.equal(count, 1);
   } finally { queue.close(); }
 });
+
+test('prefetch stops at the configured time horizon for the requested track', () => {
+  const planner = new RelayPrefetch(() => false);
+  const media = { kind: 'hls' };
+  planner.remember(media, 'playlist', Array.from({ length: 7 }, (_, i) =>
+    ({ time: i * 60, url: 'seg' + i, range: '' })));
+  assert.deepEqual(planner.ahead(media, 'seg0', '', 0, 120).tasks.map(t => t.time), [60]);
+  assert.deepEqual(planner.ahead(media, 'seg0', '', 0, 300).tasks.map(t => t.time), [60, 120, 180, 240]);
+  planner.close();
+});

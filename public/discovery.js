@@ -6,6 +6,64 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
   let currentGroup = '';
   let catalogLoading = false;
   let selecting = false;
+  let renderedQueue;
+  let dragged;
+  const dropTarget = $('play-link');
+  function setDrag(id) {
+    dragged = id;
+    dropTarget.textContent = id ? '拖到这里立即播放' : '立即播放';
+    dropTarget.classList.toggle('queue-drop-ready', Boolean(id));
+    if (!id) dropTarget.classList.toggle('queue-drop-over', false);
+  }
+  function dropQueued() {
+    const id = dragged;
+    setDrag(null);
+    if (id && getState()?.canControl) run(() => load({ mode: 'queued', id }, { updateCatalog: true }));
+  }
+  dropTarget.ondragover = event => {
+    if (!dragged) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    dropTarget.classList.toggle('queue-drop-over', true);
+  };
+  dropTarget.ondragleave = () => dropTarget.classList.toggle('queue-drop-over', false);
+  dropTarget.ondrop = event => {
+    if (!dragged) return;
+    event.preventDefault();
+    dropQueued();
+  };
+
+  function enableDrag(row, id) {
+    row.draggable = true;
+    row.ondragstart = event => {
+      setDrag(id);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', id);
+    };
+    row.ondragend = () => setDrag(null);
+    const handle = doc.createElement('span');
+    handle.className = 'queue-grip';
+    handle.textContent = '⠿';
+    handle.title = '拖到立即播放';
+    handle.setAttribute('aria-hidden', 'true');
+    const overTarget = event => dropTarget.contains(doc.elementFromPoint(event.clientX, event.clientY));
+    handle.onpointerdown = event => {
+      if (event.pointerType === 'mouse' || !event.isPrimary) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      setDrag(id);
+    };
+    handle.onpointermove = event => {
+      if (handle.hasPointerCapture(event.pointerId)) dropTarget.classList.toggle('queue-drop-over', overTarget(event));
+    };
+    handle.onpointerup = event => {
+      if (!handle.hasPointerCapture(event.pointerId)) return;
+      if (overTarget(event)) dropQueued();
+      else setDrag(null);
+    };
+    handle.onlostpointercapture = () => setDrag(null);
+    row.prepend(handle);
+  }
   let searchLoading = false;
   let searchQuery = '';
   let searchPage = 0;
@@ -36,7 +94,32 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
     const canSelect = state?.canControl && !selecting;
     const downloading = Boolean(isDownloading?.());
     $('current-title').textContent = state?.media?.title || '未选择';
-    $('load').disabled = !canSelect;
+    $('play-link').disabled = $('load').disabled = !canSelect;
+    const playlist = state?.playlist || [];
+    $('play-queue').hidden = !playlist.length;
+    const list = $('queue-items');
+    const queueKey = JSON.stringify([playlist, Boolean(canSelect), Boolean(state?.canControl)]);
+    if (queueKey !== renderedQueue) {
+      if (dragged) setDrag(null);
+      renderedQueue = queueKey;
+      list.replaceChildren(...playlist.map(item => {
+        const row = doc.createElement('li');
+        const title = doc.createElement('span');
+        title.textContent = item.title;
+        row.append(title);
+        if (state.canControl) {
+          if (canSelect) enableDrag(row, item.id);
+          const play = doc.createElement('button');
+          play.type = 'button';
+          play.textContent = '立即播放';
+          play.disabled = !canSelect;
+          play.setAttribute('aria-label', '立即播放：' + item.title);
+          play.onclick = () => run(() => load({ mode: 'queued', id: item.id }, { updateCatalog: true }));
+          row.append(play);
+        }
+        return row;
+      }));
+    }
     $('clear').disabled = !canSelect || !state.media;
     $('inspect').disabled = catalogLoading;
     $('play-episode').disabled = !canSelect || catalogLoading || !catalog?.episodes?.[selectedIndex];
@@ -143,7 +226,7 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
     try {
       const result = await select(media);
       if (updateCatalog && result && !result.skipped) showMedia(getState()?.media);
-      const success = media.mode === 'clear' ? '已清空' : '已加载到放映室';
+      const success = media.mode === 'enqueue' ? '已加入播放队列' : media.mode === 'clear' ? '已清空' : '已加载到放映室';
       report(result?.warning || (result && !result.skipped ? success : ''), Boolean(result?.warning));
       return result;
     } catch (error) {
@@ -209,7 +292,10 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
   $('source-form').onsubmit = event => {
     event.preventDefault();
     if (!$('source').reportValidity()) return;
-    run(() => load({ mode: 'online', url: $('source').value.trim() }, { updateCatalog: true }));
+    run(() => load({ mode: 'enqueue', url: $('source').value.trim() }));
+  };
+  $('play-link').onclick = () => {
+    if ($('source').reportValidity()) run(() => load({ mode: 'online', url: $('source').value.trim() }, { updateCatalog: true }));
   };
   $('inspect').onclick = () => { if ($('source').reportValidity()) run(() => inspect($('source').value.trim())); };
   $('search-form').onsubmit = event => { event.preventDefault(); run(() => search()); };

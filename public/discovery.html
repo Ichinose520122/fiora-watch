@@ -14,10 +14,15 @@
     <div class="input-row source-row">
       <input id="source" type="url" required maxlength="4096" placeholder="粘贴视频链接（支持 YouTube、X 等）">
       <button id="inspect" type="button">读取分集</button>
-      <button id="load" class="primary" disabled>立即播放</button>
+      <button id="load" type="submit" class="primary" disabled>加入队列</button>
+      <button id="play-link" type="button" disabled>立即播放</button>
     </div>
   </form>
 </div>
+<section id="play-queue" hidden aria-label="播放队列">
+  <h3>播放队列</h3>
+  <ol id="queue-items"></ol>
+</section>
 <section id="catalog-detail" class="catalog-detail" aria-label="剧集详情" hidden>
   <div class="episode-heading">
     <div>
