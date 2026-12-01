@@ -3416,7 +3416,7 @@ body.cinema-page .cinema-layout[data-chat="collapsed"] #chat-panel {
 
 /* Integrated Cinema Shell */
 body.cinema-page .player-shell {
-  border-radius: 4px;
+  border-radius: 0 0 4px 4px;
   background: #060608;
   border: 1px solid rgba(255, 255, 255, 0.07);
   box-shadow: 0 30px 80px -28px rgba(0, 0, 0, 0.95);
@@ -3424,7 +3424,7 @@ body.cinema-page .player-shell {
 }
 
 body.cinema-page .screen {
-  border-radius: 4px 4px 0 0;
+  border-radius: 0;
   border: 0;
   aspect-ratio: 16 / 9;
   max-height: calc(100dvh - 175px);
