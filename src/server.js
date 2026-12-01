@@ -64,8 +64,7 @@ export function createApp(config, dependencies = {}) {
     finally { bufferedMp4Streams--; }
   }
   const playbackSettings = () => {
-    const delivery = (store.data.settings?.delivery ?? store.data.settings?.bilibiliDelivery) === 'proxy' ? 'proxy' : 'direct';
-    return { delivery, bilibiliDelivery: delivery, prefetch: prefetchEnabled(), relayCache: cacheSettings(store.data.settings?.relayCache), cacheUsage: relayCache.stats() };
+    return { delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: prefetchEnabled(), relayCache: cacheSettings(store.data.settings?.relayCache), cacheUsage: relayCache.stats() };
   };
   const refreshing = new Map();
   const invitationUpdates = new Map();
@@ -123,7 +122,7 @@ export function createApp(config, dependencies = {}) {
     const settings = req.body?.relayCache === undefined ? cacheSettings(store.data.settings?.relayCache) : updateCacheSettings(store.data.settings?.relayCache, req.body.relayCache);
     const enabled = req.body?.prefetch ?? prefetchEnabled();
     if (typeof enabled !== 'boolean') throw new Error('预取开关无效');
-    store.data.settings = { ...store.data.settings, delivery, bilibiliDelivery: delivery, prefetch: enabled, relayCache: settings };
+    store.data.settings = { ...store.data.settings, delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: enabled, relayCache: settings };
     prefetch.cancel();
     store.save(); await relayCache.prune(); res.json(playbackSettings());
   });
@@ -152,28 +151,24 @@ export function createApp(config, dependencies = {}) {
     if (!grant || grant.expires <= Date.now()) return res.status(403).json({ error: '没有此影院权限，请从对应聊天重新进入' });
     req.grant = grant; req.room = store.room(roomId); next();
   };
-  const trackPath = (room, index, delivery) => `/api/bilibili/track?room=${room.id}&version=${room.mediaVersion}&track=${index}${delivery ? `&delivery=${delivery}` : ''}`;
+  const trackPath = (room, index) => `/api/bilibili/track?room=${room.id}&version=${room.mediaVersion}&track=${index}`;
   const publicMedia = room => {
     if (!room.media) return null;
     const { bilibili, youtubeDash, ...media } = room.media;
     const relay = relayFor(media);
     if (youtubeDash) {
-      const base = `/api/youtube/manifest?room=${room.id}&version=${room.mediaVersion}`;
-      media.url = base;
-      if (media.playbackMode === 'direct') media.fallbackUrl = base + '&delivery=proxy';
+      media.playbackMode = 'proxy';
+      media.url = `/api/youtube/manifest?room=${room.id}&version=${room.mediaVersion}`;
     } else if (bilibili) {
-      const base = media.kind === 'dash' ? `/api/bilibili/manifest?room=${room.id}&version=${room.mediaVersion}` : trackPath(room, 0);
       media.provider = 'bilibili';
-      media.playbackMode = media.playbackMode === 'direct' ? 'direct' : 'proxy';
-      media.url = base + (media.playbackMode === 'direct' ? '&delivery=direct' : '');
-      if (media.playbackMode === 'direct' && media.kind === 'mp4') media.url = mediaUrl(bilibili.tracks[0].url);
-      if (media.playbackMode === 'direct') media.fallbackUrl = base + '&delivery=proxy';
+      media.playbackMode = 'proxy';
+      media.url = media.kind === 'dash' ? `/api/bilibili/manifest?room=${room.id}&version=${room.mediaVersion}` : trackPath(room, 0);
       const labels = { 6: '240P', 16: '360P', 32: '480P', 64: '720P', 74: '720P 60帧', 80: '1080P', 112: '1080P 高码率', 116: '1080P 60帧', 120: '4K', 125: 'HDR', 126: '杜比视界', 127: '8K' };
       media.qualities = bilibili.tracks.filter(track => track.type === 'video').map(track => ({ id: track.id, representationId: track.id, label: labels[track.quality] || `${Math.min(track.width, track.height)}P`, width: track.width, height: track.height, frameRate: track.frameRate }));
     } else if (['hls', 'mp4'].includes(media.kind) && /^https?:\/\//i.test(media.url)) {
-      media.playbackMode = media.playbackMode === 'proxy' ? 'proxy' : 'direct';
-      if (media.playbackMode === 'proxy') { if (media.source === media.url) delete media.source; media.url = relay.path(room); }
-      else media.fallbackUrl = relay.path(room);
+      media.playbackMode = 'proxy';
+      if (media.source === media.url) delete media.source;
+      media.url = relay.path(room);
     }
     return media;
   };
@@ -205,10 +200,9 @@ export function createApp(config, dependencies = {}) {
   app.get('/api/youtube/manifest', roomAccess, (req, res) => {
     const room = req.room;
     if (!room.media?.youtubeDash || String(room.mediaVersion) !== req.query.version) return res.sendStatus(404);
-    const direct = room.media.playbackMode === 'direct' && req.query.delivery !== 'proxy';
     const relay = relayFor(room.media);
     res.type('application/dash+xml').send(buildDashManifest(room.media.youtubeDash, track =>
-      direct ? youtubeTrackUrl(track.url) : relay.path(room, track.type), { discoverRanges: true }));
+      relay.path(room, track.type), { discoverRanges: true }));
   });
   const cacheKey = (room, url, range) => JSON.stringify([room.id, room.mediaVersion, url, range || '']);
   const isSegment = (url, type) => /^(video|audio)\//i.test(type || '') || /\.(ts|m4s|mp4|m4a|aac|webm)(?:[?#]|$)/i.test(url);
@@ -309,8 +303,7 @@ export function createApp(config, dependencies = {}) {
     next();
   };
   app.get('/api/bilibili/manifest', roomAccess, bilibiliAccess, (req, res) => {
-    const delivery = req.room.media.playbackMode === 'direct' && req.query.delivery === 'direct' ? 'direct' : undefined;
-    res.type('application/dash+xml').send(buildBilibiliManifest(req.room.media, (_track, index) => trackPath(req.room, index), { direct: delivery === 'direct' }));
+    res.type('application/dash+xml').send(buildBilibiliManifest(req.room.media, (_track, index) => trackPath(req.room, index)));
   });
   async function subtitlesFor(media) {
     let cached = subtitleCache.get(media);
@@ -347,11 +340,6 @@ export function createApp(config, dependencies = {}) {
     const index = Number(req.query.track); const media = req.room.media;
     const revision = req.room.revision;
     if (!media.bilibili.tracks[index]) return res.sendStatus(404);
-    if (media.playbackMode === 'direct' && req.query.delivery === 'direct') {
-      // Signed CDN links are disclosed only to an authorized viewer in explicit direct mode.
-      // Browser CORS / source restrictions may require the player's proxy fallback.
-      return res.redirect(302, mediaUrl(media.bilibili.tracks[index].url));
-    }
     if (relayStreams.size >= 256 || [...relayStreams].filter(active => active.room === req.room.id).length >= 24) return res.status(503).json({ error: '播放请求过多，请稍后重试' });
     const controller = new AbortController();
     const active = { room: req.room.id, session: req.session, grant: req.grant, controller }; relayStreams.add(active);
@@ -458,16 +446,7 @@ export function createApp(config, dependencies = {}) {
         return res.json({ ok: true, skipped: true });
       }
     }
-    if (media && mode === 'online') {
-      media.playbackMode = playbackSettings().delivery;
-      // The resolver canonicalizes watch, share and Shorts links to the same source.
-      if (media.provider === 'youtube' && media.source) {
-        const saved = req.room.youtubeDelivery ??= {};
-        if (delivery === 'default') delete saved[media.source];
-        else if (delivery) saved[media.source] = delivery;
-        media.playbackMode = saved[media.source] ?? media.playbackMode;
-      }
-    }
+    if (media && mode === 'online') media.playbackMode = 'proxy';
     prefetch.cancel(req.room);
     for (const active of relayStreams) if (active.room === req.room.id) active.controller.abort();
     const nextRevision = room.revision + 1;

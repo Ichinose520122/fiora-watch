@@ -133,7 +133,7 @@ for (const provider of ['youtube', 'bilibili']) {
   });
 }
 
-test('a room remembers YouTube delivery per video across selections and alternate links', async t => {
+test('legacy YouTube delivery overrides cannot bypass relay playback', async t => {
   const { call, login } = await fixture(t, { resolve: async url => ({
     ...socialSource(url), kind: 'mp4', url: 'https://r.googlevideo.com/movie.mp4', title: 'Test',
   }) });
@@ -148,12 +148,12 @@ test('a room remembers YouTube delivery per video across selections and alternat
   }
   const a = 'https://youtu.be/jNQXAC9IVRw', b = 'https://youtu.be/aqz-KE-bKQ0';
   assert.match((await choose(a, 'proxy')).url, /^\/api\/media\/relay/);
-  assert.equal((await choose(b, 'direct')).playbackMode, 'direct');
+  assert.equal((await choose(b, 'direct')).playbackMode, 'proxy');
   await call('/api/settings/playback', owner, { delivery: 'proxy' });
-  assert.equal((await choose(b)).playbackMode, 'direct');
+  assert.equal((await choose(b)).playbackMode, 'proxy');
   await call('/api/settings/playback', owner, { delivery: 'direct' });
   assert.equal((await choose('https://www.youtube.com/watch?v=jNQXAC9IVRw')).playbackMode, 'proxy');
-  assert.equal((await choose(a, 'default')).playbackMode, 'direct');
+  assert.equal((await choose(a, 'default')).playbackMode, 'proxy');
 });
 
 test('YouTube DASH keeps tracks scoped to the room, media revision and selected delivery', async t => {
@@ -167,10 +167,7 @@ test('YouTube DASH keeps tracks scoped to the room, media revision and selected 
   const { media } = await (await call('/api/state', viewer)).json();
   assert.equal(media.youtubeDash, undefined);
   assert.equal((await call(media.url, '')).status, 401);
-  const direct = await (await call(media.url, viewer)).text();
-  assert.match(direct, /r\.googlevideo\.com\/v/);
-  assert.match(direct, /r\.googlevideo\.com\/a/);
-  const proxy = await (await call(media.fallbackUrl, viewer)).text();
+  const proxy = await (await call(media.url + '&delivery=direct', viewer)).text();
   assert.doesNotMatch(proxy, /googlevideo/);
   assert.match(proxy, /resource=video/);
   assert.match(proxy, /resource=audio/);
@@ -299,29 +296,29 @@ test('delivery setting requires admin/CSRF, persists and applies only to the nex
   assert.equal((await call('/api/settings/playback', viewer, { bilibiliDelivery: 'direct' })).status, 403);
   assert.equal((await call('/api/settings/playback', admin, { bilibiliDelivery: 'direct' }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await call('/api/settings/playback', admin, { bilibiliDelivery: 'evil' })).status, 400);
-  assert.equal((await (await call('/api/settings/playback', admin)).json()).bilibiliDelivery, 'direct');
+  assert.equal((await (await call('/api/settings/playback', admin)).json()).bilibiliDelivery, 'proxy');
   await call('/api/settings/playback', admin, { bilibiliDelivery: 'proxy' });
   await call('/api/media', admin, { mode: 'online', url: media.source, revision: 0 });
   let state = await (await call('/api/state', viewer)).json();
   assert.equal(state.media.playbackMode, 'proxy'); assert.equal(state.position, 0); assert.equal(state.paused, false);
   await call('/api/settings/playback', admin, { bilibiliDelivery: 'direct' });
-  assert.equal(JSON.parse(fs.readFileSync(path.join(config.dataDir, 'state.json'))).settings.bilibiliDelivery, 'direct');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(config.dataDir, 'state.json'))).settings.bilibiliDelivery, 'proxy');
   assert.equal((await (await call('/api/state', viewer)).json()).media.playbackMode, 'proxy');
   await call('/api/control', admin, { action: 'seek', position: 70, revision: 1 });
   await call('/api/media', admin, { mode: 'online', url: media.source + '?t=70', revision: 2 });
   state = await (await call('/api/state', viewer)).json();
-  assert.equal(state.media.playbackMode, 'direct'); assert.equal(state.position, 0);
+  assert.equal(state.media.playbackMode, 'proxy'); assert.equal(state.position, 0);
   assert.equal(state.paused, false); assert.equal(state.media.qualities[0].label, '1080P');
   assert.doesNotMatch(JSON.stringify(state), /secret=private|bilibili":|login_mid/);
   const manifest = await (await call(state.media.url, viewer)).text();
-  assert.match(manifest, /https:\/\/example\.bilivideo\.com\/video\.m4s/);
-  assert.doesNotMatch(manifest, /\/api\/bilibili\/track/);
+  assert.doesNotMatch(manifest, /bilivideo\.com/);
+  assert.match(manifest, /\/api\/bilibili\/track/);
   const directPath = `/api/bilibili/track?room=${room}&version=3&track=0&delivery=direct`;
-  const direct = await call(directPath, viewer); assert.equal(direct.status, 302); assert.equal(direct.headers.get('location'), media.bilibili.tracks[0].url);
+  const direct = await call(directPath, viewer); assert.equal(direct.status, 206); assert.equal(direct.headers.get('location'), null);
   assert.equal((await call(directPath, '')).status, 401);
   assert.equal((await call(directPath.replace(room, 'd'.repeat(24)), viewer, undefined, { 'X-Watch-Room': 'd'.repeat(24) })).status, 403);
   assert.equal((await call(directPath.replace('version=3', 'version=1'), viewer)).status, 404);
-  const fallback = await (await call(state.media.fallbackUrl, viewer)).text(); assert.doesNotMatch(fallback, /delivery=direct/);
+  assert.equal(state.media.fallbackUrl, undefined);
   assert.equal((await call(directPath.replace('direct', 'proxy'), viewer)).status, 206);
   assert.equal(instance.store.room(room).position, 0);
 });

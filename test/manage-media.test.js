@@ -67,11 +67,11 @@ test('library selection works by series and filtered results while excluding pro
   element('library-filter').value = ''; element('library-filter').oninput(); assert.equal(run('selectedLibrary.size'), 1);
 });
 
-test('playback settings saves the global delivery field and accepts a legacy response', async () => {
+test('playback settings omits obsolete delivery overrides and accepts a legacy response', async () => {
   const { run, context, element } = fixture(); context.calls = [];
   run("state = {user:{admin:true}}; api = async (url, body) => { calls.push(body); return {bilibiliDelivery:'proxy'}; }");
   element('playback-delivery').value = 'direct'; await run('playbackSettings(true)');
-  assert.equal(context.calls[0].delivery, 'direct'); assert.equal(element('playback-delivery').value, 'proxy');
+  assert.equal(context.calls[0].delivery, undefined);
 });
 
 test('cache form sends independent provider values and displays returned usage', async () => {

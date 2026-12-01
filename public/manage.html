@@ -98,14 +98,7 @@
               </div>
             </form>
             <form id="playback-settings-form">
-              <label for="playback-delivery">在线视频加载方式</label>
-              <div class="input-row">
-                <select id="playback-delivery">
-                  <option value="direct">浏览器直连</option>
-                  <option value="proxy">服务器中继</option>
-                </select>
-              </div>
-              <p class="field-note">播放方式适用于所有在线片源，下次选片生效。</p>
+              <p class="field-note">在线视频通过影院服务器中继。</p>
               <label><input type="checkbox" id="relay-prefetch" checked> 服务器提前预取最多 5 分钟</label>
               <p class="field-note">中继播放时优先满足观众请求，再预取当前清晰度的后续片段。使用下方各来源的缓存配额。</p>
               <fieldset class="relay-cache-settings">
@@ -135,7 +128,7 @@
                 <input id="cache-online-retention" type="number" min="1" max="168" step="1" value="6" required>
                 <p id="cache-online-usage" class="field-note" role="status"></p>
               </fieldset>
-              <p class="field-note">缓存用于中继及直连失败后的自动回退。保存后应用于后续请求；关闭单个来源的缓存会清理对应数据。</p>
+              <p class="field-note">缓存用于在线视频中继。保存后应用于后续请求；关闭单个来源的缓存会清理对应数据。</p>
               <button id="save-playback-settings" class="primary">保存设置</button>
             </form>
             <p id="playback-settings-status" role="status"></p>

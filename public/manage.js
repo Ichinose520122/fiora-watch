@@ -345,8 +345,7 @@ $('youtube-account-form').onsubmit = event => { event.preventDefault(); attempt(
 $('youtube-remove').onclick = () => attempt(() => youtubeAccount('remove'));
 async function playbackSettings(save = false) {
   if (settingsBusy || !state?.user.admin) return; settingsBusy = true;
-  const delivery = $('playback-delivery') || $('bilibili-delivery');
-  $('save-playback-settings').disabled = $('relay-prefetch').disabled = delivery.disabled = true;
+  $('save-playback-settings').disabled = $('relay-prefetch').disabled = true;
   const cacheFields = cacheProviders.flatMap(provider => ['enabled', 'capacity', 'retention'].map(field => $(`cache-${provider}-${field}`)));
   cacheFields.forEach(field => { field.disabled = true; });
   $('playback-settings-status').textContent = save ? '保存中…' : '读取中…';
@@ -356,9 +355,8 @@ async function playbackSettings(save = false) {
       maxGiB: Number($(`cache-${provider}-capacity`).value),
       ttlHours: Number($(`cache-${provider}-retention`).value),
     }]));
-    const result = await api('/api/settings/playback', save ? { delivery: delivery.value, prefetch: $('relay-prefetch').checked, relayCache } : undefined);
+    const result = await api('/api/settings/playback', save ? { prefetch: $('relay-prefetch').checked, relayCache } : undefined);
     $('relay-prefetch').checked = result.prefetch !== false;
-    delivery.value = (result.delivery ?? result.bilibiliDelivery) === 'proxy' ? 'proxy' : 'direct';
     for (const provider of cacheProviders) {
       const settings = result.relayCache?.[provider];
       if (settings) {
@@ -369,9 +367,9 @@ async function playbackSettings(save = false) {
       const usage = result.cacheUsage?.[provider];
       $(`cache-${provider}-usage`).textContent = usage ? `已缓存 ${bytes(usage.bytes)} · ${usage.entries} 项` : '';
     }
-    $('playback-settings-status').textContent = save ? '已保存。缓存设置已应用，播放方式在下次选片生效。' : '';
+    $('playback-settings-status').textContent = save ? '已保存。缓存设置已应用。' : '';
   } catch (error) { $('playback-settings-status').textContent = error.message || '设置暂不可用'; throw error; }
-  finally { settingsBusy = false; $('save-playback-settings').disabled = $('relay-prefetch').disabled = delivery.disabled = false; cacheFields.forEach(field => { field.disabled = false; }); }
+  finally { settingsBusy = false; $('save-playback-settings').disabled = $('relay-prefetch').disabled = false; cacheFields.forEach(field => { field.disabled = false; }); }
 }
 $('playback-settings-form').onsubmit = event => { event.preventDefault(); attempt(() => playbackSettings(true)); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopQrPolling(); else queueQrPoll(); });

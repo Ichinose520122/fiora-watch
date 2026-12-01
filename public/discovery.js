@@ -48,16 +48,8 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
     $('batch-count').textContent = `已选 ${selectedDownloads.size} 集 · 每批最多 100 集`;
   }
 
-  function updateLinkOptions() {
-    let hostname;
-    try { hostname = new URL($('source').value.trim()).hostname.replace(/^(www\.|m\.|mobile\.)/, ''); } catch {}
-    $('youtube-link-options').hidden = hostname !== 'youtube.com' && hostname !== 'youtu.be';
-    $('youtube-link-delivery').value = '';
-  }
-
   function setSource(url) {
     $('source').value = url;
-    updateLinkOptions();
   }
 
   function renderCatalog() {
@@ -214,12 +206,10 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
     }
   }
 
-  $('source').oninput = updateLinkOptions;
   $('source-form').onsubmit = event => {
     event.preventDefault();
     if (!$('source').reportValidity()) return;
-    const delivery = !$('youtube-link-options').hidden && $('youtube-link-delivery').value;
-    run(() => load({ mode: 'online', url: $('source').value.trim(), ...(delivery && { youtubeDelivery: delivery }) }, { updateCatalog: true }));
+    run(() => load({ mode: 'online', url: $('source').value.trim() }, { updateCatalog: true }));
   };
   $('inspect').onclick = () => { if ($('source').reportValidity()) run(() => inspect($('source').value.trim())); };
   $('search-form').onsubmit = event => { event.preventDefault(); run(() => search()); };

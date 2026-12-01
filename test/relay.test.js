@@ -95,7 +95,7 @@ test('long VOD accepts 16384 URIs and rejects an oversized manifest without pois
 test('legacy persisted playback preference migrates to the general delivery setting', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-legacy-setting-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({ rooms: {}, jobs: [], usedTickets: {}, settings: { bilibiliDelivery: 'proxy' } }));
+  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({ rooms: {}, jobs: [], usedTickets: {}, settings: { bilibiliDelivery: 'direct' } }));
   const store = new Store(directory); assert.deepEqual(store.data.settings, { delivery: 'proxy', bilibiliDelivery: 'proxy' });
 });
 
@@ -116,7 +116,7 @@ async function fixture(t, requestMedia) {
   return { instance, call, login };
 }
 
-test('every online MP4/HLS obeys the selected delivery; local files bypass relay; opaque routes enforce session, room and version', async t => {
+test('every online MP4/HLS uses the server relay; local files bypass relay; opaque routes enforce session, room and version', async t => {
   const calls = [];
   const { instance, call, login } = await fixture(t, async (url, allowedHosts, signal, options) => {
     calls.push({ url, allowedHosts, options }); assert.equal(signal.aborted, false);
@@ -151,8 +151,9 @@ test('every online MP4/HLS obeys the selected delivery; local files bypass relay
   await call('/api/settings/playback', admin, { delivery: 'direct' });
   assert.equal((await (await call('/api/state', viewer)).json()).media.playbackMode, 'proxy');
   await call('/api/media', admin, { mode: 'online', url: 'https://cdn.example.com/movie.mp4', revision: 2 });
-  state = await (await call('/api/state', viewer)).json(); assert.equal(state.media.url, 'https://cdn.example.com/movie.mp4'); assert.equal(state.media.playbackMode, 'direct');
-  assert.equal((await call(state.media.fallbackUrl, viewer)).status, 206);
+  state = await (await call('/api/state', viewer)).json(); assert.match(state.media.url, /^\/api\/media\/relay/); assert.equal(state.media.playbackMode, 'proxy');
+  assert.equal(state.media.fallbackUrl, undefined);
+  assert.equal((await call(state.media.url, viewer)).status, 206);
   await call('/api/media', admin, { mode: 'local', id: 'local:local.mp4', revision: 3 });
   state = await (await call('/api/state', viewer)).json(); assert.equal(state.media.url, '/media/local/local.mp4'); assert.equal(state.media.playbackMode, undefined); assert.equal(state.media.fallbackUrl, undefined);
   assert.equal((await call(childPath, viewer)).status, 404); assert.equal(instance.store.room(roomId).revision, 4);
