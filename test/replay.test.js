@@ -72,7 +72,7 @@ function fixture({ canControl = true, duration = 60 } = {}) {
   const receive = next => { context.next = next; vm.runInContext('receive(next)', context); };
   const command = name => { context.command = name; vm.runInContext('requestPlayerControl(command)', context); };
   receive(state());
-  return { video, requests, state, receive, command,
+  return { video, requests, state, receive, command, element, context,
     ended() { video.currentTime = duration; video.ended = true; video.paused = true; events.get('ended')?.forEach(callback => callback()); },
     async confirm(index, next) { serverState = next; requests[index].resolve(); await flush(); },
   };
@@ -124,4 +124,18 @@ test('repeated room ending snapshots do not publish more ending controls', async
   await f.confirm(0, ended);
   f.receive(ended); f.receive(ended); f.ended(); await flush();
   assert.equal(f.requests.length, 1);
+});
+
+test('collapsed chat keeps unread through room snapshots and reopens without a movie', () => {
+  const f = fixture();
+  f.element('collapse-chat').onclick();
+  vm.runInContext("trackUnread([]); trackUnread([{ id: '1', user: { id: 'friend' }, content: 'hello' }])", f.context);
+  f.receive(f.state({ revision: 2 }));
+  assert.equal(f.element('chat-unread-dot').hidden, false);
+  f.receive(f.state({ revision: 3, media: null }));
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(html.match(/<header\b[\s\S]*?<\/header>/)[0], /id="toggle-chat"/);
+  f.element('toggle-chat').onclick();
+  assert.equal(f.element('chat-unread-dot').hidden, true);
+  assert.equal(vm.runInContext('chatCollapsed', f.context), false);
 });

@@ -23,8 +23,8 @@ export function createDanmaku({ container, button, video }) {
 
   function renderButton() {
     button.type = 'button'; button.setAttribute('aria-pressed', String(enabled));
-    button.textContent = enabled ? '弹幕开' : '弹幕关';
-    button.title = enabled ? '关闭聊天弹幕（仅本机）' : '显示聊天弹幕（仅本机）';
+    button.textContent = '弹幕';
+    button.title = enabled ? '关闭弹幕' : '打开弹幕';
   }
   function playable() {
     return !destroyed && enabled && !doc.hidden && !video.paused && !video.ended && !video.seeking && !video.error && Boolean(video.currentSrc || video.getAttribute('src'));
@@ -55,9 +55,9 @@ export function createDanmaku({ container, button, video }) {
       const message = queue.shift(); const node = doc.createElement('span');
       node.textContent = message.text;
       Object.assign(node.style, { position: 'absolute', top: `${12 + lane * rowHeight}px`, left: '0', whiteSpace: 'nowrap',
-        font: `600 ${fontSize}px/1.5 system-ui,sans-serif`, color: message.self ? '#82dfd3' : '#fff',
+        font: `600 ${fontSize}px/1.5 system-ui,sans-serif`, color: message.self ? '#b6d2f5' : '#fff',
         textShadow: '0 1px 3px #000, 1px 0 2px #000, -1px 0 2px #000', padding: '1px 6px',
-        borderRadius: '6px', background: message.self ? 'rgba(14, 21, 20, 0.42)' : 'transparent', border: message.self ? '1px solid #82dfd388' : '1px solid transparent', willChange: 'transform' });
+        borderRadius: '4px', background: message.self ? 'rgba(13, 17, 24, 0.52)' : 'transparent', border: message.self ? '1px solid #8ab4e888' : '1px solid transparent', willChange: 'transform' });
       container.append(node);
       const entry = { node, lane }; active.set(message.id, entry);
       const finished = () => { remove(message.id); drain(); };

@@ -13,8 +13,14 @@ let seekTimer; let seekSequence = 0; let seekDragging = false;
 let autoplayBlocked = false; let autoMuted = false; let startupTimer; let armStartup;
 let pendingSeek = false; let queuedPlayback; let inflightPlayback; let drainingPlayback = false;
 let prerollTimer;
+let chatCollapsed = false; let chatSeeded = false; let seenChatIds = new Set(); let unreadCount = 0; let lastUnreadPreview = '';
+let viewerSignature = '';
 const discovery = createDiscovery({ api, getState: () => state, select: selectMedia });
-const atomShell = mountAtomPlayer({ requestControl: requestPlayerControl });
+const atomShell = mountAtomPlayer({
+  requestControl: requestPlayerControl,
+  onTap: () => player.toggleOverlay?.(),
+  isTouchOverlay: () => Boolean(player.isOverlayMode?.()),
+});
 const video = atomShell.video;
 const danmaku = createDanmaku({ container: $('danmaku-layer'), button: $('danmaku-toggle'), video });
 const player = createPlayer({ video, notify: text => notice(text, true), subtitles: async (version, signal) => {
@@ -138,6 +144,65 @@ function loadMedia(source, { preserve = false } = {}) {
     if (generation === sourceGeneration) { player.fail(error.message || '播放组件加载失败，请重试。'); notice(error.message || '播放组件加载失败，请重试。', true); }
   });
 }
+function renderViewers(next) {
+  const pill = $('viewers-pill'); const overlay = $('overlay-viewers');
+  if (!pill) return;
+  const list = Array.isArray(next?.viewers) && next.viewers.length ? next.viewers : next?.user?.name ? [next.user] : [];
+  const sig = JSON.stringify([list.map(v => [v.id, v.name]), next?.user?.id]);
+  if (sig === viewerSignature) return;
+  viewerSignature = sig;
+  pill.hidden = !list.length;
+  if (overlay) overlay.hidden = !list.length;
+  if (!list.length) return;
+  const selfId = next?.user?.id;
+  const others = list.filter(v => v.id !== selfId);
+  const avatars = $('viewers-avatars');
+  if (avatars) {
+    avatars.replaceChildren();
+    list.slice(0, 4).forEach(viewer => {
+      const chip = document.createElement('span');
+      chip.className = `viewer-avatar${viewer.id === selfId ? ' self' : ''}`;
+      chip.textContent = Array.from(viewer.name || '?')[0] || '·';
+      chip.title = viewer.id === selfId ? `${viewer.name}（你）` : viewer.name;
+      avatars.append(chip);
+    });
+  }
+  const summary = $('viewers-summary');
+  if (summary) {
+    if (!others.length) summary.textContent = '仅自己';
+    else if (others.length === 1) summary.textContent = `${others[0].name} 在看`;
+    else summary.textContent = `${others[0].name} 等 ${list.length} 人`;
+  }
+  if (overlay) {
+    overlay.textContent = !others.length ? '仅自己' : others.length === 1 ? `${others[0].name} 在看` : `${list.length} 人`;
+  }
+}
+function updateUnreadUi() {
+  const dot = $('chat-unread-dot'); const mobileDot = $('mobile-chat-badge'); const label = $('toggle-chat-label');
+  const hasUnread = unreadCount > 0;
+  if (dot) dot.hidden = !hasUnread;
+  if (mobileDot) mobileDot.hidden = !hasUnread;
+  if (label) {
+    if (chatCollapsed) label.textContent = hasUnread ? (lastUnreadPreview || `展开聊天 (${unreadCount})`) : '展开聊天';
+    else label.textContent = '收起聊天';
+  }
+}
+function clearUnread() {
+  unreadCount = 0; lastUnreadPreview = '';
+  updateUnreadUi();
+}
+function setChatCollapsed(collapsed) {
+  chatCollapsed = Boolean(collapsed);
+  $('cinema-layout').setAttribute('data-chat', chatCollapsed ? 'collapsed' : 'open');
+  $('toggle-chat')?.setAttribute('aria-expanded', String(!chatCollapsed));
+  if (!chatCollapsed) {
+    clearUnread();
+    const list = $('messages');
+    if (list) list.scrollTop = list.scrollHeight;
+  } else {
+    updateUnreadUi();
+  }
+}
 function receive(next) {
   if (state && next.revision < state.revision) return;
   const timelineChanged = state && next.revision > state.revision && next.mediaVersion === state.mediaVersion &&
@@ -149,14 +214,21 @@ function receive(next) {
     clearTimeout(seekTimer); seekSequence += 1; seekDragging = false; locallySeeking = false;
   }
   $('identity').textContent = next.user.name; $('logout').hidden = $('manage').hidden = false;
-  $('connection').textContent = !next.media ? '等待选片' : next.paused ? '已暂停' : startDelay() > 0 ? '预缓冲中' : '同步播放中';
+  const connText = !next.media ? '等待选片' : next.paused ? '已暂停' : startDelay() > 0 ? '预缓冲中' : '同步播放中';
+  $('connection').textContent = connText;
+  if ($('connection').dataset) $('connection').dataset.state = !next.media ? 'idle' : next.paused ? 'paused' : startDelay() > 0 ? 'preroll' : 'playing';
   $('choose-source').hidden = !next.canControl;
-  $('empty-hint').textContent = next.canControl ? '在下方搜索影片或粘贴链接。' : '等待房间成员选择影片。';
+  $('toggle-source').hidden = !next.canControl;
+  $('empty-hint').textContent = next.canControl ? '搜片名，或者直接贴视频链接。' : '等房主选片';
   $('movie-meta').hidden = !next.media;
-  $('title').textContent = next.media?.title || '尚未选择影片';
+  const movieTitle = next.media?.title || '尚未选择影片';
+  $('title').textContent = movieTitle; $('title').title = movieTitle;
+  if ($('overlay-title')) $('overlay-title').textContent = movieTitle;
   playbackStatus();
+  renderViewers(next);
   $('back-to-fiora').href = next.fioraUrl;
-  $('toggle').textContent = next.paused ? '▶' : 'Ⅱ'; $('toggle').setAttribute('aria-label', next.paused ? '播放' : '暂停');
+  $('toggle').setAttribute('aria-label', next.paused ? '播放' : '暂停');
+  $('toggle').classList?.toggle?.('is-playing', !next.paused);
   $('toggle').disabled = $('seek').disabled = !next.canControl || !next.media;
   atomShell.update(next);
   renderEpisodes();
@@ -269,16 +341,24 @@ $('unmute').onclick = () => { video.muted = false; autoMuted = false; $('unmute'
 const volume = $('volume');
 function updateVolume() {
   volume.value = String(video.muted ? 0 : video.volume);
+  $('mute-toggle')?.classList?.toggle?.('muted', Boolean(video.muted || video.volume === 0));
   if (!video.muted) { autoMuted = false; $('unmute').hidden = true; }
 }
 video.addEventListener('volumechange', updateVolume);
+if ($('mute-toggle')) $('mute-toggle').onclick = () => {
+  if (video.muted || video.volume === 0) { video.muted = false; if (video.volume === 0) video.volume = 1; }
+  else video.muted = true;
+};
 volume.oninput = () => {
   video.volume = Number(volume.value);
   if (video.volume > 0) video.muted = false;
 };
 updateVolume();
 $('toggle').onclick = togglePlayback;
-if (!atomShell.active) video.addEventListener('click', togglePlayback);
+if (!atomShell.active) video.addEventListener('click', () => {
+  if (player.isOverlayMode?.()) player.toggleOverlay?.();
+  else togglePlayback();
+});
 function adjacentEpisode(direction) {
   const episodes = state?.media?.episodes || []; const index = state?.media?.episodeIndex || 0;
   const next = index + direction;
@@ -290,16 +370,36 @@ function showRoomPanel(panel) {
   $('cinema-layout').setAttribute('data-panel', panel);
   $('show-chat').setAttribute('aria-pressed', String(panel === 'chat'));
   $('show-episodes').setAttribute('aria-pressed', String(panel === 'episodes'));
+  if (panel === 'chat' && !chatCollapsed) clearUnread();
 }
 $('show-chat').onclick = () => {
+  if (chatCollapsed) setChatCollapsed(false);
   showRoomPanel('chat');
   const list = $('messages');
   list.scrollTop = list.scrollHeight;
 };
 $('show-episodes').onclick = () => showRoomPanel('episodes');
+if ($('toggle-chat')) $('toggle-chat').onclick = () => setChatCollapsed(!chatCollapsed);
+if ($('collapse-chat')) $('collapse-chat').onclick = () => setChatCollapsed(true);
+if ($('quick-episodes')) $('quick-episodes').onclick = () => {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)')?.matches) {
+    showRoomPanel('episodes');
+    $('episode-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  } else {
+    $('episode-panel')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }
+};
 function renderEpisodes() {
   const episodes = state?.media?.episodes || []; const index = state?.media?.episodeIndex || 0;
   $('episode-panel').hidden = $('room-panel-switch').hidden = !episodes.length;
+  if ($('quick-episodes')) $('quick-episodes').hidden = !episodes.length;
+  if ($('movie-episode-badge')) $('movie-episode-badge').hidden = !episodes.length;
+  if (episodes.length) {
+    const epBadgeText = `第 ${index + 1}/${episodes.length} 集`;
+    if ($('movie-episode-badge')) $('movie-episode-badge').textContent = epBadgeText;
+    if ($('quick-episodes')) $('quick-episodes').textContent = `选集 ${index + 1}/${episodes.length}`;
+    if ($('mobile-episode-total')) $('mobile-episode-total').textContent = `(${episodes.length})`;
+  }
   if (!episodes.length) showRoomPanel('chat');
   $('episode-panel').setAttribute('aria-busy', String(episodeBusy));
   const groupCount = new Set(episodes.map(episode => episode.group || '')).size;
@@ -369,9 +469,13 @@ function renderMessages(messages) {
   const signature = JSON.stringify(messages); if (signature === lastMessages && !scrollAfterSend) return;
   const list = $('messages'); const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
   const oldScroll = list.scrollTop; lastMessages = signature; list.replaceChildren();
-  if (!messages.length) { const empty = document.createElement('div'); empty.className = 'chat-empty'; empty.textContent = '暂无聊天消息'; list.append(empty); }
+  if (!messages.length) { const empty = document.createElement('div'); empty.className = 'chat-empty'; empty.textContent = '还没有消息'; list.append(empty); }
+  let prevId = ''; let prevTime = 0;
   for (const message of messages) {
-    const row = document.createElement('div'); row.className = `chat-message${message.user.id === state.user.id ? ' self' : ''}${message.deleted ? ' deleted' : ''}`;
+    const msgTime = new Date(message.createdAt).getTime() || 0;
+    const grouped = prevId === message.user.id && Math.abs(msgTime - prevTime) < 180000;
+    prevId = message.user.id; prevTime = msgTime;
+    const row = document.createElement('div'); row.className = `chat-message${message.user.id === state.user.id ? ' self' : ''}${message.deleted ? ' deleted' : ''}${grouped ? ' grouped' : ''}`;
     const avatar = document.createElement('div'); avatar.className = 'avatar'; avatar.textContent = Array.from(message.user.name)[0] || '·';
     const main = document.createElement('div'); main.className = 'message-main';
     const byline = document.createElement('div'); byline.className = 'message-byline'; byline.textContent = message.user.name;
@@ -381,30 +485,84 @@ function renderMessages(messages) {
   }
   list.scrollTop = nearBottom || scrollAfterSend ? list.scrollHeight : oldScroll; scrollAfterSend = false;
 }
+function trackUnread(messages) {
+  if (!Array.isArray(messages)) return;
+  const compactPanelHidden = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px)')?.matches && $('cinema-layout')?.getAttribute?.('data-panel') === 'episodes';
+  const hiddenFromView = chatCollapsed || compactPanelHidden;
+  let newIncoming = 0; let latest = null;
+  for (const msg of messages) {
+    if (!msg?.id) continue;
+    const isNew = chatSeeded && !seenChatIds.has(msg.id);
+    seenChatIds.add(msg.id);
+    if (isNew && !msg.deleted && msg.user?.id !== state?.user?.id) {
+      newIncoming += 1;
+      latest = msg;
+    }
+  }
+  chatSeeded = true;
+  if (!hiddenFromView) {
+    if (unreadCount > 0) clearUnread();
+    return;
+  }
+  if (newIncoming > 0 && latest) {
+    unreadCount += newIncoming;
+    const snippet = Array.from(decodeText(latest.content).replace(/\s+/g, ' ').trim()).slice(0, 14).join('');
+    lastUnreadPreview = `${latest.user?.name || '朋友'}: ${snippet}${latest.content?.length > 14 ? '…' : ''}`;
+    updateUnreadUi();
+  }
+}
 async function refreshChat() {
   if (!state || chatBusy) return;
   chatBusy = true;
   try {
-    const result = await api('/api/chat'); danmaku.ingest(result.messages, state.user.id); renderMessages(result.messages);
-    $('chat-status').textContent = '已同步'; $('chat-error').hidden = true;
+    const result = await api('/api/chat'); danmaku.ingest(result.messages, state.user.id); trackUnread(result.messages); renderMessages(result.messages);
+    $('chat-status').textContent = ''; $('chat-error').hidden = true;
     $('comment').disabled = false; $('send-comment').disabled = sending;
   } catch (error) {
     $('chat-status').textContent = '未连接'; $('chat-error').hidden = false; $('chat-error').textContent = error.message;
     if ([401, 403, 409].includes(error.status)) { $('comment').disabled = true; $('send-comment').disabled = true; }
   } finally { chatBusy = false; }
 }
+function autoSizeComment() {
+  const field = $('comment');
+  if (!field?.style) return;
+  field.style.height = 'auto';
+  field.style.height = `${Math.min(96, Math.max(32, field.scrollHeight))}px`;
+}
+if ($('comment')) $('comment').oninput = autoSizeComment;
 $('comment-form').onsubmit = async event => {
   event.preventDefault(); const text = $('comment').value.trim(); if (!text || sending || !state) return;
   if (!pendingSend || pendingSend.text !== text) pendingSend = { text, id: crypto.randomUUID() };
   sending = true; $('send-comment').disabled = true;
   try {
     await api('/api/chat', { content: text, requestId: pendingSend.id });
-    pendingSend = null; if ($('comment').value.trim() === text) $('comment').value = '';
+    pendingSend = null; if ($('comment').value.trim() === text) { $('comment').value = ''; autoSizeComment(); }
     scrollAfterSend = true; await refreshChat();
   } catch (error) { $('chat-error').textContent = error.message; $('chat-error').hidden = false; }
   finally { sending = false; $('send-comment').disabled = $('comment').disabled; }
 };
 $('comment').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('comment-form').requestSubmit(); } };
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const syncViewport = () => {
+    const isPortraitMobile = window.matchMedia?.('(max-width: 760px) and (orientation: portrait), (max-width: 760px) and (min-height: 460px)')?.matches;
+    const vv = window.visualViewport;
+    if (vv) document.documentElement?.style?.setProperty?.('--vvh', `${Math.round(vv.height)}px`);
+    const focused = document.activeElement === $('comment');
+    const shrunk = vv ? vv.height < window.innerHeight * 0.78 : false;
+    const kb = Boolean(isPortraitMobile && (shrunk || focused));
+    document.body?.classList?.toggle?.('keyboard-open', kb);
+    if (kb) {
+      const list = $('messages');
+      if (list) list.scrollTop = list.scrollHeight;
+      window.scrollTo?.(0, 0);
+    }
+  };
+  window.visualViewport?.addEventListener?.('resize', syncViewport);
+  window.visualViewport?.addEventListener?.('scroll', syncViewport);
+  window.addEventListener?.('resize', syncViewport);
+  $('comment')?.addEventListener?.('focus', () => setTimeout(syncViewport, 80));
+  $('comment')?.addEventListener?.('blur', () => setTimeout(syncViewport, 120));
+}
 $('logout').onclick = () => attempt(async () => { await api('/api/logout', {}); events?.close(); location.replace('/'); });
 setInterval(synchronize, 1000);
 setInterval(refreshChat, 2000);
@@ -420,11 +578,16 @@ attempt(async () => {
   $('home').href = `/room/${room}`;
   $('manage').href = `/room/${room}/manage`;
   const discoveryPanel = $('online-panel');
-  discoveryPanel.open = matchMedia('(width > 760px)').matches;
+  const toggleSource = $('toggle-source');
+  if (toggleSource) toggleSource.onclick = () => {
+    discoveryPanel.open = !discoveryPanel.open;
+    if (discoveryPanel.open) discoveryPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
   $('choose-source').onclick = () => { discoveryPanel.open = true; };
   discovery.setSource(inviteSource || sessionStorage.getItem(`watch-source:${room}`) || '');
   receive(await api('/api/state')); void refreshChat();
   discoveryPanel.hidden = false;
+  discoveryPanel.open = !state?.media && Boolean(state?.canControl);
   if (!atomShell.active) notice('已使用基础播放器，刷新可重试。', true);
   events = new EventSource(`/api/events?room=${encodeURIComponent(room)}`);
   let disconnectTimer;

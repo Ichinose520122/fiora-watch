@@ -13,8 +13,9 @@ class Element extends EventTarget {
   querySelectorAll() { return this.children; }
   querySelector(selector) { return selector === 'button' ? this.children[0] : null; }
 }
-function fixture(subtitles = async () => ({ subtitles: [] })) {
+function fixture(subtitles = async () => ({ subtitles: [] }), view) {
   const elements = new Map(); const doc = new EventTarget();
+  doc.defaultView = view;
   doc.getElementById = id => { if (!elements.has(id)) elements.set(id, new Element(id)); return elements.get(id); };
   doc.createElement = () => new Element(); doc.body = new Element();
   const video = new Element('video'); video.textTracks = Object.assign([], { addEventListener() {} }); video.paused = true; video.ended = false;
@@ -162,4 +163,20 @@ test('subtitle failure does not stop loading the video and fallback fullscreen r
   await f.get('fullscreen').onclick(); assert.equal(f.get('player-shell').classList.contains('web-fullscreen'), true);
   assert.equal(f.get('fullscreen').attributes['aria-label'], '退出全屏');
   await f.get('fullscreen').onclick(); assert.equal(f.get('player-shell').classList.contains('web-fullscreen'), false);
+});
+
+test('landscape keeps empty rooms accessible and Back restores the room until rotation', () => {
+  const orientation = Object.assign(new EventTarget(), { matches: true });
+  const f = fixture(undefined, { matchMedia: query => query.includes('landscape') ? orientation : Object.assign(new EventTarget(), { matches: false }) });
+  const immersive = () => f.doc.body.classList.contains('landscape-cinema');
+  assert.equal(immersive(), false);
+  f.controls.begin({ url: '/movie.mp4' }, 1);
+  assert.equal(immersive(), true);
+  f.get('overlay-back').onclick();
+  assert.equal(immersive(), false);
+  assert.equal(f.controls.isOverlayMode(), false);
+  orientation.dispatchEvent(new Event('change'));
+  assert.equal(immersive(), true);
+  f.controls.begin(null, 2);
+  assert.equal(immersive(), false);
 });

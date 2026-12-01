@@ -1,19 +1,28 @@
 // Atom supplies video gestures and seeking. Watch owns the shared toolbar and room state.
-export function mountAtomPlayer({ requestControl, document: doc = document }) {
+export function mountAtomPlayer({ requestControl, onTap, isTouchOverlay, document: doc = document }) {
   const shell = doc.getElementById('player-shell');
   const original = doc.getElementById('video');
   const mount = doc.createElement('div'); mount.id = 'atom-mount';
   const screen = original.parentElement;
-  let atom; let fullscreenRequest;
+  let atom; let fullscreenRequest; let lastPointerType = 'mouse';
   const isFullscreen = () => doc.fullscreenElement === shell || doc.webkitFullscreenElement === shell || shell.classList.contains('web-fullscreen');
+  screen.addEventListener('pointerdown', event => { lastPointerType = event.pointerType || 'mouse'; }, true);
   try {
     if (!window.aplayer || !window.lottie) throw new Error('Atom runtime unavailable');
     screen.prepend(mount);
     atom = new window.aplayer({
       id: 'FioraWatch', container: '#atom-mount', lang: 'zh-CN', dark: true,
-      color: '#5bb3a7', video: { url: '', type: 'watch', key: '', volume: 1, moreAttr: { playsinline: '', preload: 'auto' } },
+      color: '#8ab4e8', video: { url: '', type: 'watch', key: '', volume: 1, moreAttr: { playsinline: '', preload: 'auto' } },
       control: { button: { volume: false, fullScreen: false, back: false } },
       watchControl: requestControl,
+      watchTap: kind => {
+        if (kind === 'tap' || lastPointerType !== 'mouse' || isTouchOverlay?.()) onTap?.();
+        else requestControl('toggle');
+      },
+      watchDoubleTap: kind => {
+        if (kind === 'tap' || lastPointerType !== 'mouse') requestControl('toggle');
+        else fullscreenRequest?.();
+      },
       watchFullscreen: () => fullscreenRequest?.(), watchIsFullscreen: isFullscreen,
     });
     const video = atom.player.template.$video;

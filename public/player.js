@@ -20,14 +20,43 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   const settingsButton = element('player-settings-button');
   const settingsMenu = element('player-settings-menu');
   const compactSettings = doc.defaultView?.matchMedia('(max-width: 760px)');
+  const landscapeOverlay = doc.defaultView?.matchMedia?.('(max-height: 540px) and (orientation: landscape)');
   const preferenceMenus = ['quality', 'subtitle'];
   const menuSignatures = new Map();
   let generation = 0; let media; let hls; let dash; let externalTrack; let subtitleRequest;
   let quality = null; let subtitle = 'off'; let backendSubtitles = []; let subtitleState = ''; let ready = false; let error = false;
   let qualityItems = []; let subtitleItems = []; let changingSubtitle = false; let pendingSubtitle = 'off';
   let pointerOutside = false; let progressPointer; let progressTimer;
+  let overlayTimer; let overlayHidden = false;
   let bufferingTimer;
   let settingsOpen = false;
+
+  let landscapeDismissed = false;
+  function updateLandscapeLayout() {
+    doc.body.classList.toggle('landscape-cinema', Boolean(media && landscapeOverlay?.matches && !landscapeDismissed));
+  }
+  const isOverlayMode = () => Boolean(doc.fullscreenElement === shell || doc.webkitFullscreenElement === shell || shell.classList.contains('web-fullscreen') || doc.body.classList.contains('landscape-cinema'));
+  const hasOpenMenu = () => settingsOpen || preferenceMenus.some(name => !element(`${name}-menu`).hidden);
+  function setOverlayHidden(hidden) {
+    overlayHidden = Boolean(hidden);
+    shell.classList.toggle('overlay-hidden', overlayHidden);
+  }
+  function scheduleOverlayHide() {
+    clearTimeout(overlayTimer);
+    if (!isOverlayMode() || video.paused || hasOpenMenu() || progressPointer !== undefined) return;
+    overlayTimer = setTimeout(() => { if (isOverlayMode() && !video.paused && !hasOpenMenu()) setOverlayHidden(true); }, 3800);
+  }
+  function revealOverlay({ autoHide = true } = {}) {
+    clearTimeout(overlayTimer);
+    setOverlayHidden(false);
+    if (autoHide) scheduleOverlayHide();
+  }
+  function toggleOverlay() {
+    showProgress();
+    if (!isOverlayMode()) return;
+    if (overlayHidden) revealOverlay();
+    else if (!hasOpenMenu()) { clearTimeout(overlayTimer); setOverlayHidden(true); }
+  }
 
   function loading(text = '') {
     clearTimeout(bufferingTimer); bufferingTimer = undefined;
@@ -46,11 +75,13 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   }
   function closeMenus() {
     for (const name of preferenceMenus) { element(`${name}-menu`).hidden = true; element(`${name}-button`).setAttribute('aria-expanded', 'false'); }
+    scheduleOverlayHide();
   }
   function setSettings(open) {
     settingsOpen = open;
     settingsButton.setAttribute('aria-expanded', String(open));
     if (!open) closeMenus();
+    else clearTimeout(overlayTimer);
   }
   function menu(name, choices, selected, choose, message = '') {
     const signature = JSON.stringify([choices.map(({ id, label }) => [id, label]), selected, message]);
@@ -83,7 +114,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     const label = selected?.label || (qualityItems.length && quality === 'auto' ? `自动${current ? ` · ${current}` : ''}` : video.videoHeight ? `${video.videoHeight}P` : '');
     element('quality-button').textContent = label ? `清晰度 · ${label}` : '清晰度';
     menu('quality', qualityItems.length ? [{ id: 'auto', label: '自动 · 随网络调整' }, ...qualityItems] : [], quality, chooseQuality,
-      !media ? '选择影片后可设置' : !qualityItems.length ? ready ? '当前片源仅提供原画' : '正在读取片源清晰度…' : qualityItems.length === 1 ? '当前片源仅提供以上清晰度' : '仅影响你的画面');
+      !media ? '' : !qualityItems.length ? ready ? '仅原画' : '读取清晰度…' : '');
   }
   function chooseQuality(id, initial = false) {
     if (id !== 'auto' && !qualityItems.some(item => item.id === id)) return;
@@ -116,7 +147,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     element('subtitle-button').textContent = selected ? `字幕 · ${selected.label}` : '字幕';
     element('subtitle-button').classList.toggle('selected', Boolean(selected));
     menu('subtitle', [{ id: 'off', label: '关闭字幕' }, ...subtitleItems], selected ? subtitle : 'off', chooseSubtitle,
-      subtitleState || (!media ? '选择影片后可设置' : !subtitleItems.length && ready ? '片源未提供可选字幕；画面内字幕无法关闭' : !subtitleItems.length ? '正在读取字幕…' : '仅影响你的字幕'));
+      subtitleState || (!media ? '' : !subtitleItems.length && ready ? '暂无外挂字幕' : !subtitleItems.length ? '正在读取字幕…' : ''));
   }
   function disableSubtitles() {
     if (hls) { hls.subtitleTrack = -1; hls.subtitleDisplay = false; }
@@ -155,7 +186,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   function begin(next, version, { preserve = false } = {}) {
     generation += 1; subtitleRequest?.abort(); hls = null; dash = null; ready = false; error = false;
     element('player-error').hidden = true;
-    media = next; qualityItems = []; backendSubtitles = []; subtitleState = ''; subtitleItems = [];
+    media = next; updateLandscapeLayout(); qualityItems = []; backendSubtitles = []; subtitleState = ''; subtitleItems = [];
     pendingSubtitle = preserve ? subtitle : 'off';
     if (!preserve) { quality = null; subtitle = 'off'; }
     externalTrack?.remove(); externalTrack = null; closeMenus(); loading(next ? '正在加载影片…' : '');
@@ -191,7 +222,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     if (focusInSettings) (compactSettings.matches ? settingsButton : element('quality-button')).focus();
   });
   for (const name of preferenceMenus) {
-    element(`${name}-button`).onclick = () => { const open = element(`${name}-menu`).hidden; closeMenus(); element(`${name}-menu`).hidden = !open; element(`${name}-button`).setAttribute('aria-expanded', String(open)); if (open) element(`${name}-options`).querySelector('button')?.focus(); };
+    element(`${name}-button`).onclick = () => { const open = element(`${name}-menu`).hidden; closeMenus(); element(`${name}-menu`).hidden = !open; element(`${name}-button`).setAttribute('aria-expanded', String(open)); if (open) { clearTimeout(overlayTimer); revealOverlay({ autoHide: false }); element(`${name}-options`).querySelector('button')?.focus(); } else scheduleOverlayHide(); };
     element(`${name}-menu`).onkeydown = event => {
       const buttons = Array.from(element(`${name}-options`).querySelectorAll('button')); const index = buttons.indexOf(doc.activeElement);
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); event.stopPropagation(); buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus(); }
@@ -230,6 +261,8 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     element('fullscreen').setAttribute('aria-label', full ? '退出全屏' : '全屏'); element('fullscreen').setAttribute('aria-pressed', String(full));
     element('theater').setAttribute('aria-label', theater ? '退出影院模式' : '影院模式'); element('theater').setAttribute('aria-pressed', String(theater));
     showProgress();
+    if (isOverlayMode()) revealOverlay();
+    else { clearTimeout(overlayTimer); setOverlayHidden(false); }
   }
   async function toggleTheater() {
     const next = !(shell.classList.contains('web-fullscreen') && theaterMode);
@@ -268,6 +301,23 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   }
   element('theater').onclick = toggleTheater;
   element('fullscreen').onclick = toggleFullscreen;
+  const overlayBack = element('overlay-back');
+  if (overlayBack) overlayBack.onclick = () => {
+    if (doc.fullscreenElement || doc.webkitFullscreenElement || shell.classList.contains('web-fullscreen')) void toggleFullscreen();
+    else if (landscapeOverlay?.matches) {
+      landscapeDismissed = true;
+      updateLandscapeLayout();
+      revealOverlay({ autoHide: false });
+    }
+  };
+  const controlsBar = element('player-controls') || shell.querySelector?.('.player-controls');
+  controlsBar?.addEventListener?.('pointerdown', () => { if (isOverlayMode()) revealOverlay(); }, true);
+  landscapeOverlay?.addEventListener?.('change', () => {
+    landscapeDismissed = false;
+    updateLandscapeLayout();
+    if (isOverlayMode()) revealOverlay();
+    else { clearTimeout(overlayTimer); setOverlayHidden(false); }
+  });
   doc.addEventListener('fullscreenchange', updateFullscreen); doc.addEventListener('webkitfullscreenchange', updateFullscreen);
   screen.addEventListener('pointerenter', event => {
     if (event.pointerType !== 'mouse') return;
@@ -301,8 +351,9 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     }
   });
   for (const name of ['loadeddata', 'canplay', 'playing', 'seeked']) video.addEventListener(name, () => { ready = true; loading(''); renderQuality(); renderSubtitles(); });
-  for (const name of ['pause', 'ended']) video.addEventListener(name, () => loading(''));
+  video.addEventListener('play', () => { if (isOverlayMode()) scheduleOverlayHide(); });
+  for (const name of ['pause', 'ended']) video.addEventListener(name, () => { loading(''); clearTimeout(overlayTimer); });
   video.addEventListener('loadedmetadata', () => { renderQuality(); renderSubtitles(); });
   video.textTracks.addEventListener('addtrack', event => { if (!changingSubtitle) { if (subtitle === 'off') event.track.mode = 'disabled'; renderSubtitles(); } });
-  return { begin(next, version, options) { element('player-error').hidden = true; return begin(next, version, options); }, attachDash, attachHls, fail, loading, toggleTheater, toggleFullscreen };
+  return { begin(next, version, options) { element('player-error').hidden = true; return begin(next, version, options); }, attachDash, attachHls, fail, loading, toggleTheater, toggleFullscreen, toggleOverlay, revealOverlay, isOverlayMode };
 }

@@ -177,9 +177,18 @@ export function createApp(config, dependencies = {}) {
     }
     return media;
   };
+  const roomViewers = room => {
+    const seen = new Map();
+    for (const stream of streams) {
+      if (stream.room !== room) continue;
+      const { id, name, avatar } = stream.session.user;
+      if (id && !seen.has(id)) seen.set(id, { id, name, avatar: avatar || '' });
+    }
+    return [...seen.values()];
+  };
   const snapshot = (room, session, grant) => {
     const { youtubeDelivery, openedInvitations, ...state } = room;
-    return { ...state, media: publicMedia(room), serverTime: Date.now(), user: session.user, canControl: grant.canControl, fioraUrl: config.issuer };
+    return { ...state, media: publicMedia(room), serverTime: Date.now(), user: session.user, canControl: grant.canControl, fioraUrl: config.issuer, viewers: roomViewers(room) };
   };
   const publish = room => {
     for (const stream of streams) if (stream.room.id === room.id) stream.res.write(`data: ${JSON.stringify(snapshot(room, stream.session, stream.grant))}\n\n`);
@@ -399,11 +408,17 @@ export function createApp(config, dependencies = {}) {
   app.get('/api/events', roomAccess, (req, res) => {
     if (streams.size >= 100) throw new Error('影院连接数量已达上限');
     res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' }); res.flushHeaders();
+    const beforeCount = roomViewers(req.room).length;
     const stream = { res, room: req.room, session: req.session, grant: req.grant }; streams.add(stream);
     res.write(`data: ${JSON.stringify(snapshot(req.room, req.session, req.grant))}\n\n`);
+    if (roomViewers(req.room).length !== beforeCount) {
+      for (const other of streams) if (other !== stream && other.room.id === req.room.id) other.res.write(`data: ${JSON.stringify(snapshot(req.room, other.session, other.grant))}\n\n`);
+    }
     req.on('close', () => {
+      const prevCount = roomViewers(req.room).length;
       streams.delete(stream);
       if (![...streams].some(other => other.room === req.room)) prefetch.cancel(req.room);
+      else if (roomViewers(req.room).length !== prevCount) publish(req.room);
     });
   });
   app.post('/api/control', roomAccess, (req, res) => {
@@ -483,7 +498,9 @@ export function createApp(config, dependencies = {}) {
     const session = req.session; sessions.delete(cookieId(req));
     prefetch.interrupt();
     for (const active of relayStreams) if (active.session === session) active.controller.abort();
-    for (const stream of streams) if (stream.session === session) { stream.res.end(); streams.delete(stream); }
+    const affectedRooms = new Set();
+    for (const stream of streams) if (stream.session === session) { stream.res.end(); streams.delete(stream); affectedRooms.add(stream.room); }
+    for (const room of affectedRooms) publish(room);
     res.clearCookie('watch_session', { path: '/' }); res.json({ ok: true });
   });
   app.use('/media', authenticate, (req, res) => {
