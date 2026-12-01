@@ -245,6 +245,38 @@ export function createApp(config, dependencies = {}) {
       });
     });
   }
+  // Signed URLs may expire mid-film. Only resume a byte range against the same encoded file.
+  const youtubeRefreshes = new WeakMap();
+  async function reopenYoutubeTrack(room, media, resource, type, range, signal, relay) {
+    const currentTrack = () => media.youtubeDash.tracks.find(track => track.type === type);
+    if (currentTrack()?.url === resource.url) {
+      let entry = youtubeRefreshes.get(media);
+      if (!entry || Date.now() - entry.started > 60000) {
+        const refresh = async () => {
+          const renewed = await resolve(media.source, config.hosts);
+          if (room.media !== media) throw new Error('房间已切换影片');
+          const tracks = media.youtubeDash.tracks.map(old => {
+            const match = renewed.youtubeDash?.tracks.find(t => t.type === old.type && t.codecs === old.codecs);
+            if (!match) throw new Error('YouTube 轨道已改变，请重新选片');
+            const a = new URL(old.url), b = new URL(youtubeTrackUrl(match.url));
+            for (const key of ['itag', 'clen', 'lmt']) {
+              if (!a.searchParams.get(key) || a.searchParams.get(key) !== b.searchParams.get(key)) {
+                throw new Error('YouTube 轨道版本已改变，请重新选片');
+              }
+            }
+            return { ...old, url: b.href };
+          });
+          media.youtubeDash.tracks = tracks;
+          store.save();
+        };
+        entry = { started: Date.now(), promise: refresh() };
+        youtubeRefreshes.set(media, entry);
+      }
+      await entry.promise;
+    }
+    if (room.media !== media || signal.aborted) throw new Error('本次播放请求已结束');
+    return relay.open({ ...resource, url: currentTrack().url }, range, signal);
+  }
   app.get('/api/media/relay', roomAccess, async (req, res, next) => {
     const media = req.room.media;
     const relay = relayFor(media);
@@ -268,7 +300,14 @@ export function createApp(config, dependencies = {}) {
     try {
       const range = validateByteRange(req.headers.range);
       const provider = cacheProvider(media);
-      const load = () => relay.open(resource, range, controller.signal);
+      const load = async () => {
+        try { return await relay.open(resource, range, controller.signal); }
+        catch (error) {
+          if (!media.youtubeDash || !media.source || !/HTTP (403|410)$/.test(error.message) ||
+              req.room.media !== media || controller.signal.aborted) throw error;
+          return reopenYoutubeTrack(req.room, media, resource, req.query.resource, range, controller.signal, relay);
+        }
+      };
       const upstream = provider && req.method === 'GET' && !resource.manifest
         ? await relayCache.open(provider, cacheKey(selection, resource.url, range), load, {
           signal: controller.signal,

@@ -156,6 +156,43 @@ test('legacy YouTube delivery overrides cannot bypass relay playback', async t =
   assert.equal((await choose(a, 'default')).playbackMode, 'proxy');
 });
 
+for (const changed of [false, true]) {
+  test('expired YouTube range validates refreshed track identity, changed=' + changed, async t => {
+    let resolutions = 0;
+    const reads = [];
+    const source = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+    const { call, login } = await fixture(t, {
+      resolve: async () => {
+        resolutions++;
+        const tracks = media.bilibili.tracks.map(track => ({ ...track,
+          url: 'https://r.googlevideo.com/' + track.type + '?itag=1&clen=100&lmt=' +
+            (changed ? resolutions : 1) + '&sig=' + resolutions }));
+        return { source, title: 'Test', kind: 'dash', provider: 'youtube', youtubeDash: { duration: 60, tracks } };
+      },
+      requestMedia: async (url, _hosts, _signal, options) => {
+        reads.push(options.headers.Range);
+        if (url.endsWith('sig=1')) throw new Error('来源返回 HTTP 403');
+        const response = Readable.from(['abcd']);
+        response.statusCode = 206;
+        response.headers = { 'content-length': '4', 'content-range': 'bytes 8-11/100', 'content-type': 'video/mp4' };
+        return { response, url };
+      },
+    });
+    const admin = await login(true);
+    await call('/api/media', admin, { mode: 'online', url: source, revision: 0 });
+    const result = await call('/api/media/relay?room=' + room + '&version=1&resource=video', admin, undefined, { Range: 'bytes=8-11' });
+    assert.equal(resolutions, 2);
+    if (changed) {
+      assert.ok(result.status >= 400);
+      assert.deepEqual(reads, ['bytes=8-11']);
+    } else {
+      assert.equal(result.status, 206);
+      assert.equal(await result.text(), 'abcd');
+      assert.deepEqual(reads, ['bytes=8-11', 'bytes=8-11']);
+    }
+  });
+}
+
 test('YouTube DASH keeps tracks scoped to the room, media revision and selected delivery', async t => {
   const youtubeDash = { duration: 120, tracks: [
     { id: 'video', type: 'video', width: 1920, height: 1080, codecs: 'avc1.640028', bandwidth: 2000000, url: 'https://r.googlevideo.com/v' },

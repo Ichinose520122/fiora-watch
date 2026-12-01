@@ -111,7 +111,7 @@ function loadMedia(source, { preserve = false } = {}) {
     if (!fallbackUsed && state?.media?.playbackMode === 'direct' && fallback && fallback !== source && new URL(fallback, location.origin).origin === location.origin) {
       fallbackUsed = true; loadMedia(fallback, { preserve: true }); notice('已自动调整播放方式，正在重新加载…'); return;
     }
-    player.fail('影片暂时无法加载，请重试或更换片源。'); notice('影片暂时无法加载，请重试或更换片源。', true);
+    player.fail('影片暂时无法加载，请重试或更换片源。');
   };
   const kind = state.media.kind;
   void loadMediaEngine(kind, video).then(() => {
@@ -204,7 +204,8 @@ function setChatCollapsed(collapsed) {
   }
 }
 function receive(next) {
-  if (state && next.revision < state.revision) return;
+  if (state && (next.revision < state.revision ||
+      (next.revision === state.revision && next.serverTime < state.serverTime))) return;
   const timelineChanged = state && next.revision > state.revision && next.mediaVersion === state.mediaVersion &&
     (((next.paused || !state.paused) && next.position !== state.position) ||
       next.position < state.position || (state.ended && !next.ended));
@@ -339,6 +340,13 @@ function requestPlayerControl(command, position) {
 $('join').onclick = () => state?.canControl && state.paused ? togglePlayback() : unlock();
 $('unmute').onclick = () => { video.muted = false; autoMuted = false; $('unmute').hidden = true; if (!state?.paused && video.paused) void unlock(); };
 const volume = $('volume');
+let preferredVolume = 0.8;
+try {
+  const saved = localStorage.getItem('watch.volume');
+  const value = Number(saved);
+  if (saved?.trim() && Number.isFinite(value) && value >= 0 && value <= 1) preferredVolume = value;
+} catch { /* Storage may be unavailable in private browsing. */ }
+video.volume = preferredVolume;
 function updateVolume() {
   volume.value = String(video.muted ? 0 : video.volume);
   $('mute-toggle')?.classList?.toggle?.('muted', Boolean(video.muted || video.volume === 0));
@@ -346,11 +354,13 @@ function updateVolume() {
 }
 video.addEventListener('volumechange', updateVolume);
 if ($('mute-toggle')) $('mute-toggle').onclick = () => {
-  if (video.muted || video.volume === 0) { video.muted = false; if (video.volume === 0) video.volume = 1; }
+  if (video.muted || video.volume === 0) { video.muted = false; if (video.volume === 0) video.volume = preferredVolume || 0.8; }
   else video.muted = true;
 };
 volume.oninput = () => {
-  video.volume = Number(volume.value);
+  preferredVolume = Number(volume.value);
+  video.volume = preferredVolume;
+  try { localStorage.setItem('watch.volume', String(preferredVolume)); } catch {}
   if (video.volume > 0) video.muted = false;
 };
 updateVolume();
@@ -587,7 +597,6 @@ attempt(async () => {
   discovery.setSource(inviteSource || sessionStorage.getItem(`watch-source:${room}`) || '');
   receive(await api('/api/state')); void refreshChat();
   discoveryPanel.hidden = false;
-  discoveryPanel.open = !state?.media && Boolean(state?.canControl);
   if (!atomShell.active) notice('已使用基础播放器，刷新可重试。', true);
   events = new EventSource(`/api/events?room=${encodeURIComponent(room)}`);
   let disconnectTimer;

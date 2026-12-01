@@ -81,6 +81,17 @@ test('brief stalls and buffered seeks do not flash the loading overlay', t => {
   assert.equal(f.get('player-loading').hidden, true);
 });
 
+test('playback recovery dismisses the error once video is actually playing', () => {
+  const f = fixture();
+  f.controls.begin({ kind: 'mp4' }, 1);
+  f.controls.fail('test');
+  f.video.dispatchEvent(new Event('canplay'));
+  assert.equal(f.get('player-error').hidden, false);
+  f.video.paused = false;
+  f.video.dispatchEvent(new Event('playing'));
+  assert.equal(f.get('player-error').hidden, true);
+});
+
 test('quality labels use actual representation metadata and approved labels', () => {
   assert.equal(qualityLabel({ id: 'video-0', height: 1080, frameRate: 60 }), '1080P 60帧');
   assert.equal(qualityLabel({ id: 'video-0', height: 1080 }, [{ representationId: 'video-0', label: '1080P 高码率' }]), '1080P 高码率');
@@ -92,18 +103,19 @@ test('subtitles allow only same-origin HTTP media URLs', () => {
   for (const value of ['https://external.example/a.vtt', '//external.example/a.vtt', 'javascript:alert(1)', 'data:text/vtt,WEBVTT', 'https://user:secret@watch.example/a.vtt']) assert.equal(sameOriginTrack(value, 'https://watch.example'), null);
 });
 
-test('DASH 5 starts at the highest quality and allows local manual and automatic modes', () => {
+test('DASH 5 starts in adaptive mode and allows local manual and automatic modes', () => {
   const f = fixture(); const player = engine([{ id: 'sd', height: 480 }, { id: 'hd', height: 1080 }]);
   f.controls.begin({ url: '/movie.mpd', kind: 'dash' }, 1); f.controls.attachDash(player, events); player.emit('ready');
   const choices = f.get('quality-options').children;
   assert.deepEqual(choices.map(choice => choice.textContent), ['自动 · 随网络调整', '1080P', '480P']);
-  assert.deepEqual(player.selections, [{ type: 'video', id: 'hd' }]);
+  assert.deepEqual(player.selections, []);
+  assert.equal(player.settings.at(-1).streaming.abr.autoSwitchBitrate.video, true);
   choices[2].onclick(); assert.deepEqual(player.selections.at(-1), { type: 'video', id: 'sd' });
   assert.equal(player.settings.at(-1).streaming.abr.autoSwitchBitrate.video, false);
   f.get('quality-options').children[0].onclick(); assert.equal(player.settings.at(-1).streaming.abr.autoSwitchBitrate.video, true);
 });
 
-test('HLS requests the highest level for startup and allows automatic mode', () => {
+test('HLS starts with adaptive quality and allows automatic mode', () => {
   const f = fixture();
   const handlers = [];
   const hls = {
@@ -114,7 +126,9 @@ test('HLS requests the highest level for startup and allows automatic mode', () 
   f.controls.begin({ kind: 'hls' }, 1);
   f.controls.attachHls(hls, { MANIFEST_PARSED: 'manifest' });
   for (const handle of handlers) handle();
-  assert.equal(hls.startLevel, 1);
+  assert.equal(hls.startLevel, -1);
+  assert.equal(hls.nextLevel, -1);
+  f.get('quality-options').children[1].onclick();
   assert.equal(hls.nextLevel, 1);
   f.get('quality-options').children[0].onclick();
   assert.equal(hls.nextLevel, -1);

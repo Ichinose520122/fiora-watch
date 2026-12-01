@@ -78,6 +78,15 @@ function fixture({ canControl = true, duration = 60 } = {}) {
   };
 }
 
+test('fresh players start at 80 percent and late snapshots cannot rewind the room', () => {
+  const f = fixture();
+  assert.equal(f.video.volume, 0.8);
+  assert.equal(f.element('volume').value, '0.8');
+  f.receive(f.state({ position: 20, serverTime: 200 }));
+  f.receive(f.state({ position: 10, serverTime: 100 }));
+  assert.equal(vm.runInContext('state.position', f.context), 20);
+});
+
 test('play before ending confirmation queues one replay and ignores the older ending timeline', async () => {
   const f = fixture(); await flush(); f.ended(); await flush();
   assert.equal(f.requests[0].body.action, 'ended'); assert.equal(f.requests[0].body.position, 60);

@@ -130,8 +130,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   }
   function applyInitialQuality() {
     renderQuality();
-    const preferred = quality ?? qualityItems[0]?.id;
-    if (preferred !== undefined) chooseQuality(preferred, true);
+    if (qualityItems.length) chooseQuality(quality ?? 'auto', true);
   }
   function renderSubtitles() {
     subtitleItems = [];
@@ -372,6 +371,11 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     }
   });
   for (const name of ['loadeddata', 'canplay', 'playing', 'seeked']) video.addEventListener(name, () => { ready = true; loading(''); renderQuality(); renderSubtitles(); });
+  video.addEventListener('playing', () => {
+    if (!media || video.error || video.paused) return;
+    error = false;
+    element('player-error').hidden = true;
+  });
   video.addEventListener('play', () => { if (isOverlayMode()) scheduleOverlayHide(); });
   for (const name of ['pause', 'ended']) video.addEventListener(name, () => { loading(''); clearTimeout(overlayTimer); });
   video.addEventListener('loadedmetadata', () => { renderQuality(); renderSubtitles(); });

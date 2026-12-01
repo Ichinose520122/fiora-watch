@@ -12,7 +12,7 @@ export function mountAtomPlayer({ requestControl, onTap, isTouchOverlay, documen
     screen.prepend(mount);
     atom = new window.aplayer({
       id: 'FioraWatch', container: '#atom-mount', lang: 'zh-CN', dark: true,
-      color: '#8ab4e8', video: { url: '', type: 'watch', key: '', volume: 1, moreAttr: { playsinline: '', preload: 'auto' } },
+      color: '#8ab4e8', video: { url: '', type: 'watch', key: '', volume: 0.8, moreAttr: { playsinline: '', preload: 'auto' } },
       control: { button: { volume: false, fullScreen: false, back: false } },
       watchControl: requestControl,
       watchTap: kind => {
