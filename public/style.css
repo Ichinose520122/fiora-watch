@@ -2443,17 +2443,21 @@ input[type=checkbox] {
 
 .player-loading {
   position: absolute;
-  inset: 0;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 80%;
+  padding: 7px 12px;
+  border-radius: 20px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 12px;
   font-size: 12.5px;
   font-weight: 550;
   color: var(--ink);
-  background: radial-gradient(circle at center, rgba(10, 17, 16, 0.65), rgba(6, 10, 9, 0.45));
-  backdrop-filter: blur(6px);
+  background: rgba(10, 17, 16, 0.76);
   pointer-events: none;
   z-index: 1;
   text-shadow: 0 2px 6px #000;
@@ -3065,7 +3069,29 @@ body.player-fullscreen {
 }
 
 .player-shell.uses-atom .player-loading {
-  z-index: 20;
+  z-index: 5;
+}
+
+.player-shell:has(#player-settings-button[aria-expanded="true"], #quality-button[aria-expanded="true"], #subtitle-button[aria-expanded="true"]) .player-loading {
+  visibility: hidden;
+}
+
+@media (pointer: coarse) and (orientation: portrait) {
+  body.cinema-page .player-shell.web-fullscreen:has(#fullscreen[aria-pressed="true"]) {
+    inset: 0 auto auto 100%;
+    width: 100dvh;
+    height: 100dvw;
+    transform-origin: top left;
+    transform: rotate(90deg);
+  }
+
+  /* Native ranges map touch coordinates through the rotation. */
+  body.cinema-page .player-shell.web-fullscreen:has(#fullscreen[aria-pressed="true"]) .atom-controls {
+    display: none !important;
+  }
+  body.cinema-page .player-shell.web-fullscreen:has(#fullscreen[aria-pressed="true"]) .screen:has(#empty[hidden]) .seek-label {
+    display: flex;
+  }
 }
 
 .player-shell.uses-atom.room-readonly .atom-controls .atom-video-progress,

@@ -180,3 +180,28 @@ test('landscape keeps empty rooms accessible and Back restores the room until ro
   f.controls.begin(null, 2);
   assert.equal(immersive(), false);
 });
+
+for (const policy of ['allowed', 'rejected', 'unavailable']) {
+  test('mobile fullscreen orientation: ' + policy, async () => {
+    let requested = ''; let unlocked = false;
+    const orientation = policy === 'unavailable' ? {} : {
+      async lock(value) {
+        requested = value;
+        if (policy === 'rejected') throw new Error('orientation denied');
+      },
+      unlock() { unlocked = true; },
+    };
+    const f = fixture(undefined, { screen: { orientation }, matchMedia: query =>
+      Object.assign(new EventTarget(), { matches: query.includes('coarse') }) });
+    const shell = f.get('player-shell');
+    shell.requestFullscreen = async () => { f.doc.fullscreenElement = shell; };
+    f.doc.exitFullscreen = async () => { f.doc.fullscreenElement = null; };
+    await f.controls.toggleFullscreen();
+    assert.equal(requested, policy === 'unavailable' ? '' : 'landscape');
+    assert.equal(shell.classList.contains('web-fullscreen'), policy !== 'allowed');
+    assert.equal(f.get('fullscreen').attributes['aria-pressed'], 'true');
+    await f.controls.toggleFullscreen();
+    assert.equal(f.get('fullscreen').attributes['aria-pressed'], 'false');
+    assert.equal(unlocked, policy === 'allowed');
+  });
+}

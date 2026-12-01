@@ -252,8 +252,15 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
       updateFullscreen();
     }
   });
+  const touchScreen = doc.defaultView?.matchMedia('(pointer: coarse)');
+  const orientation = doc.defaultView?.screen?.orientation;
+  let landscapeLocked = false;
   function updateFullscreen() {
     const nativeFull = doc.fullscreenElement === shell || doc.webkitFullscreenElement === shell;
+    if (!nativeFull && landscapeLocked) {
+      landscapeLocked = false;
+      orientation.unlock?.();
+    }
     const webFull = shell.classList.contains('web-fullscreen');
     const full = nativeFull || (webFull && !theaterMode);
     const theater = webFull && !nativeFull;
@@ -283,9 +290,23 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
       else if (doc.webkitFullscreenElement) doc.webkitExitFullscreen();
       else if (shell.classList.contains('web-fullscreen') && (!theaterMode || (!shell.requestFullscreen && !shell.webkitRequestFullscreen))) {
         theaterMode = false; shell.classList.remove('web-fullscreen'); doc.body.classList.remove('player-fullscreen');
+      } else if (touchScreen?.matches && (!orientation?.lock || !shell.requestFullscreen)) {
+        theaterMode = false;
+        shell.classList.add('web-fullscreen'); doc.body.classList.add('player-fullscreen');
       } else if (shell.requestFullscreen) {
         theaterMode = false; shell.classList.remove('web-fullscreen'); doc.body.classList.remove('player-fullscreen');
         await shell.requestFullscreen();
+        if (touchScreen?.matches && orientation?.lock && doc.fullscreenElement === shell) {
+          try {
+            await orientation.lock('landscape');
+            landscapeLocked = true;
+          } catch {
+            if (doc.fullscreenElement === shell) {
+              await doc.exitFullscreen();
+              shell.classList.add('web-fullscreen'); doc.body.classList.add('player-fullscreen');
+            }
+          }
+        }
       } else if (shell.webkitRequestFullscreen) {
         theaterMode = false; shell.classList.remove('web-fullscreen'); doc.body.classList.remove('player-fullscreen');
         shell.webkitRequestFullscreen();
