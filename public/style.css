@@ -3182,7 +3182,7 @@ body.cinema-page .player-shell.uses-atom .atom-video {
   body.cinema-page .player-shell:not(:fullscreen):not(:-webkit-full-screen):not(.web-fullscreen) .screen video,
   body.cinema-page .player-shell:not(:fullscreen):not(:-webkit-full-screen):not(.web-fullscreen) #danmaku-layer {
     overflow: hidden;
-    border-radius: 4px 4px 0 0;
+    border-radius: 0;
   }
 
   body.cinema-page .player-shell:not(:fullscreen):not(:-webkit-full-screen):not(.web-fullscreen) .player-controls {
