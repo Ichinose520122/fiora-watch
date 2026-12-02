@@ -584,8 +584,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const vv = window.visualViewport;
     if (vv) document.documentElement?.style?.setProperty?.('--vvh', `${Math.round(vv.height)}px`);
     const focused = document.activeElement === $('comment');
-    const shrunk = vv ? vv.height < window.innerHeight * 0.78 : false;
-    const kb = Boolean(isPortraitMobile && (shrunk || focused));
+    const kb = Boolean(isPortraitMobile && focused);
     document.body?.classList?.toggle?.('keyboard-open', kb);
     if (kb) {
       const list = $('messages');
@@ -596,8 +595,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.visualViewport?.addEventListener?.('resize', syncViewport);
   window.visualViewport?.addEventListener?.('scroll', syncViewport);
   window.addEventListener?.('resize', syncViewport);
-  $('comment')?.addEventListener?.('focus', () => setTimeout(syncViewport, 80));
-  $('comment')?.addEventListener?.('blur', () => setTimeout(syncViewport, 120));
+  $('comment')?.addEventListener?.('focus', syncViewport);
+  $('comment')?.addEventListener?.('blur', () => document.body.classList.remove('keyboard-open'));
 }
 $('logout').onclick = () => attempt(async () => { await api('/api/logout', {}); events?.close(); location.replace('/'); });
 setInterval(synchronize, 1000);
