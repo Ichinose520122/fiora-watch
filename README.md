@@ -64,9 +64,11 @@ docker compose logs -f watch
 
 镜像拉取提示 `denied` 时，应核对容器包的可见性及访问权限。私有包可执行 `docker login ghcr.io -u Ichinose520122`，密码输入拥有 `read:packages` 权限的个人访问令牌（classic），或在包设置中将镜像设为公开后匿名拉取。不要把令牌填入 Compose 或提交到仓库。[GitHub 容器仓库说明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
 
-更新时，在原部署目录执行 `docker compose pull` 和 `docker compose up -d`。镜像直接写在 `compose.yaml` 的 `image: ghcr.io/ichinose520122/fiora-watch:latest`，`.env` 仅保存业务配置，不配置镜像。不要使用 `down -v`，以免删除影院数据卷。需要回滚时，在 Compose 中明确指定旧的 `sha-完整提交SHA` 标签或镜像摘要；恢复常规更新时改回 `latest`。
+在原部署目录执行 `docker compose pull` 和 `docker compose up -d --wait` 更新，随后通过影院域名访问 `/health`，并从 Fiora 打开一张观影邀请核验登录及评论。更新沿用原有数据卷。
 
-推送到 `main` 或在该分支手动运行工作流时，直接构建镜像并发布 `latest`、`main` 和 `sha-完整提交SHA` 标签。发布后使用仓库 Compose 对 `latest` 执行启动健康检查。PR 和其他分支运行测试。生产服务器需单独执行更新。
+Compose 默认使用 `ghcr.io/ichinose520122/fiora-watch:latest`。需要回滚时，在 `.env` 中把 `WATCH_IMAGE` 设为 `ghcr.io/ichinose520122/fiora-watch:sha-<完整提交SHA>` 或对应摘要，再执行相同的拉取和启动命令。移除 `WATCH_IMAGE` 后恢复跟随默认标签。保留现有影院数据卷。
+
+工作流先运行测试，再构建镜像并通过仓库 Compose 检查候选镜像的启动状态。`main` 分支的推送和手动运行通过上述检查后发布同一镜像，标签为 `sha-完整提交SHA`、`main` 和 `latest`。PR 和其他分支执行相同的验证。生产服务器需单独执行更新。
 
 需要自行构建时，在完整源码目录使用 `docker compose -f compose.yaml -f compose.build.yaml up -d --build`。
 
@@ -77,6 +79,7 @@ docker compose logs -f watch
 | 变量 | 用途 | 默认值或要求 |
 | --- | --- | --- |
 | `WATCH_PUBLIC_URL` | 影院公开地址，同时用于票据接收者与请求来源校验 | 生产环境使用 HTTPS 根地址 |
+| `WATCH_IMAGE` | 可选镜像标签或摘要，用于固定版本和回滚 | 默认使用 `ghcr.io/ichinose520122/fiora-watch:latest` |
 | `FIORA_ORIGIN` | Fiora 公开地址，同时用于票据签发者校验及聊天桥接 | 与 Fiora 的 `WatchIssuer` 一致 |
 | `WATCH_SHARED_SECRET` | 票据和聊天凭据签名、Bilibili 账号加密密钥派生 | 至少 32 字符，两端一致，不复用 Fiora JWT 密钥 |
 | `WATCH_PORT` | Compose 映射到宿主机回环地址的端口 | `9300`；容器内端口保持 9300 |
