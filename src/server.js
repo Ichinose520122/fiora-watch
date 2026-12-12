@@ -426,7 +426,9 @@ export function createApp(config, dependencies = {}) {
   });
   app.get('/api/chat', roomAccess, async (req, res) => {
     throttle(`read:${req.session.user.id}`, 120);
-    try { res.json(await chat(req.grant, { action: 'read' })); }
+    const revision = req.query.revision;
+    const conditional = typeof revision === 'string' && /^(?:[a-f0-9]{64})?$/.test(revision);
+    try { res.json(await chat(req.grant, { action: 'read', ...(conditional ? { revision } : {}) })); }
     catch (error) {
       if ([401, 403].includes(error.status)) req.grant.expires = 0;
       throw error;

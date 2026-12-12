@@ -535,6 +535,7 @@ function trackUnread(messages) {
       latest = msg;
     }
   }
+  while (seenChatIds.size > 500) seenChatIds.delete(seenChatIds.values().next().value);
   chatSeeded = true;
   if (!hiddenFromView) {
     if (unreadCount > 0) clearUnread();
@@ -547,17 +548,35 @@ function trackUnread(messages) {
     updateUnreadUi();
   }
 }
+let chatTimer;
+let chatRevision = '';
+let lastFullChat = 0;
+let chatRetryMs = 0;
+function scheduleChat() {
+  clearTimeout(chatTimer);
+  chatTimer = setTimeout(refreshChat, Math.max(document.hidden ? 15000 : 2000, chatRetryMs));
+}
 async function refreshChat() {
   if (!state || chatBusy) return;
+  clearTimeout(chatTimer);
   chatBusy = true;
   try {
-    const result = await api('/api/chat'); danmaku.ingest(result.messages, state.user.id); trackUnread(result.messages); renderMessages(result.messages);
+    // Refresh profiles periodically even when the recent messages have not changed.
+    const revision = Date.now() - lastFullChat < 60000 ? chatRevision : '';
+    const result = await api(`/api/chat?revision=${revision}`);
+    if (!result.unchanged) {
+      chatRevision = /^[a-f0-9]{64}$/.test(result.revision || '') ? result.revision : '';
+      lastFullChat = Date.now();
+      danmaku.ingest(result.messages, state.user.id); trackUnread(result.messages); renderMessages(result.messages);
+    }
+    chatRetryMs = 0;
     $('chat-status').textContent = ''; $('chat-error').hidden = true;
     $('comment').disabled = false; $('send-comment').disabled = sending;
   } catch (error) {
+    chatRetryMs = [401, 403, 409].includes(error.status) ? 30000 : Math.min(15000, Math.max(4000, chatRetryMs * 2));
     $('chat-status').textContent = '未连接'; $('chat-error').hidden = false; $('chat-error').textContent = error.message;
     if ([401, 403, 409].includes(error.status)) { $('comment').disabled = true; $('send-comment').disabled = true; }
-  } finally { chatBusy = false; }
+  } finally { chatBusy = false; scheduleChat(); }
 }
 function autoSizeComment() {
   const field = $('comment');
@@ -602,7 +621,11 @@ $('logout').onclick = () => attempt(async () => { await api('/api/logout', {}); 
 setInterval(synchronize, 1000);
 setInterval(reportBuffering, 1000);
 video.addEventListener('canplay', reportBuffering);
-setInterval(refreshChat, 2000);
+document.addEventListener?.('visibilitychange', () => {
+  if (!state) return;
+  if (document.hidden) scheduleChat();
+  else void refreshChat();
+});
 attempt(async () => {
   const fragment = new URLSearchParams(location.hash.slice(1)); const ticket = fragment.get('ticket');
   let inviteSource;

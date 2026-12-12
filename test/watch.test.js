@@ -226,6 +226,10 @@ test('chat API isolates rooms, hides grant from state and invalidates denied mem
   const request = (url, body, extra = {}) => fetch(base + url, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, Cookie: cookie, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const login = await request('/api/session', { ticket: signTicket(payload({ chatGrant: 'private-grant' }), secret) }); cookie = login.headers.get('set-cookie').split(';')[0];
   assert.equal((await (await request('/api/chat')).json()).messages[0].content, 'Fiora message');
+  assert.deepEqual(calls.at(-1).data, { action: 'read' });
+  const revision = 'a'.repeat(64);
+  assert.equal((await request(`/api/chat?revision=${revision}`)).status, 200);
+  assert.deepEqual(calls.at(-1).data, { action: 'read', revision });
   assert.equal((await request('/api/chat', undefined, { 'X-Watch-Room': 'c'.repeat(24) })).status, 403);
   const id = '12345678-1234-1234-1234-123456789abc';
   assert.equal((await request('/api/chat', { content: 'hello', requestId: id, user: 'evil', room: 'evil' })).status, 200);
