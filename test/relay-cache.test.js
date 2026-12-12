@@ -65,11 +65,76 @@ test('concurrent reservations count against capacity and duplicate misses have a
   const source = new PassThrough(); source.headers = { 'content-length': '5' }; source.statusCode = 200;
   const first = await cache.open('bilibili', 'a', () => ({ response: source }));
   assert.equal(cache.stats().bilibili.reservedBytes, 5);
-  assert.equal(await body(await cache.open('bilibili', 'a', () => upstream('other'))), 'other');
+  assert.equal(await body(await cache.open('bilibili', 'a', () => upstream('other'), { waitMs: 20 })), 'other');
   assert.equal(await body(await cache.open('bilibili', 'b', () => upstream('bbbbb'))), 'bbbbb');
   assert.equal(cache.stats().bilibili.reservedBytes, 5); assert.equal(cache.stats().bilibili.entries, 0);
   const consuming = body(first); source.end('hello'); assert.equal(await consuming, 'hello');
   assert.equal(cache.stats().bilibili.bytes, 5); assert.equal(cache.stats().bilibili.reservedBytes, 0);
+});
+
+test('20 simultaneous viewers share one cold segment and no warm upstream request', async t => {
+  const { cache, settings } = await fixture(t);
+  const bytes = Buffer.alloc(512 * 1024, 97);
+  settings.online = { enabled: true, maxBytes: bytes.length, ttlMs: 60000 };
+  let calls = 0;
+  const load = async () => {
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return upstream(bytes, { 'content-type': 'video/mp2t' });
+  };
+  for (const expected of [1, 0]) {
+    calls = 0;
+    const viewers = await Promise.all(Array.from({ length: 20 }, async () => {
+      const result = await cache.open('online', 'public:1:segment.ts', load);
+      const chunks = [];
+      for await (const chunk of result.response) chunks.push(chunk);
+      assert.deepEqual(Buffer.concat(chunks), bytes);
+      return !!result.cached;
+    }));
+    t.diagnostic('20 viewers, upstream requests ' + calls + ', disk hits ' + viewers.filter(Boolean).length);
+    assert.equal(calls, expected);
+    assert.equal(viewers.filter(Boolean).length, 20 - expected);
+    assert.equal(cache.flights.size, 0);
+  }
+});
+
+test('a cancelled follower leaves the shared download and other readers intact', async t => {
+  const { cache } = await fixture(t);
+  const gate = Promise.withResolvers();
+  const leader = cache.open('bilibili', 'key', async () => { await gate.promise; return upstream(); }).then(body);
+  const controller = new AbortController();
+  const cancelled = cache.open('bilibili', 'key', miss, { signal: controller.signal });
+  const reader = cache.open('bilibili', 'key', miss).then(body);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort(new Error('viewer left'));
+  await assert.rejects(cancelled, /viewer left/);
+  gate.resolve();
+  assert.deepEqual(await Promise.all([leader, reader]), ['hello', 'hello']);
+});
+
+test('followers can retry after a failed leader and never read a partial file', async t => {
+  const { cache } = await fixture(t);
+  const source = new PassThrough(); source.headers = { 'content-length': '5' }; source.statusCode = 200;
+  const leader = body(await cache.open('girigiri', 'key', () => ({ response: source })));
+  let retries = 0;
+  const followers = Promise.all(Array.from({ length: 8 }, () =>
+    cache.open('girigiri', 'key', () => { retries++; return upstream('retry'); }).then(body)));
+  source.end('bad');
+  assert.equal(await leader, 'bad');
+  assert.deepEqual(await followers, Array(8).fill('retry'));
+  assert.equal(retries, 1);
+  assert.equal(await body(await cache.open('girigiri', 'key', miss)), 'retry');
+});
+
+test('a full cache skips speculative requests and missing files release their quota', async t => {
+  const { cache, settings, directory } = await fixture(t);
+  settings.girigiri.maxBytes = 5;
+  await body(await cache.open('girigiri', 'a', () => upstream()));
+  assert.equal(await cache.warm('girigiri', 'b', miss), false);
+  assert.equal(await cache.warm('girigiri', 'a', miss), true);
+  await fs.unlink(path.join(directory, (await fs.readdir(directory))[0]));
+  assert.equal(await body(await cache.open('girigiri', 'a', () => upstream('new'))), 'new');
+  assert.deepEqual(cache.stats().girigiri, { bytes: 3, reservedBytes: 0, entries: 1 });
 });
 
 test('forwards the first chunk before the upstream finishes and removes aborted partial writes', async t => {

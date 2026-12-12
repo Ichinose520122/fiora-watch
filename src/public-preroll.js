@@ -1,7 +1,8 @@
 import { Transform } from 'node:stream';
 
-// Hold a single prefix from the first viewer's relay request. Reuse the existing
-// authenticated stream and cache, including adaptive formats and byte ranges.
+// Only contiguous media from the beginning counts. Out-of-order downloads
+// and repeated requests for the same segment must not inflate readiness.
+const TARGET_SECONDS = 12;
 export function publicPreroll(onReady) {
   let pending;
   function cancel() {
@@ -13,7 +14,7 @@ export function publicPreroll(onReady) {
   }
   function begin(room) {
     cancel();
-    const entry = { media: room.media, revision: room.revision };
+    const entry = { media: room.media, revision: room.revision, lanes: new Map(), ready: new Set() };
     function finish() {
       if (entry !== pending) return;
       cancel();
@@ -23,6 +24,25 @@ export function publicPreroll(onReady) {
     entry.timer.unref();
     entry.finish = finish;
     pending = entry;
+  }
+  function buffered(media, lane, segment, type) {
+    const entry = pending;
+    if (!entry || entry.media !== media || !(segment.time < TARGET_SECONDS) || !segment.duration) return;
+    if (!entry.lanes.has(lane) && entry.lanes.size >= 24) return;
+    const track = entry.lanes.get(lane) || { until: 0, ranges: new Map() };
+    entry.lanes.set(lane, track);
+    if (segment.time < track.until || track.ranges.size >= 256) return;
+    track.ranges.set(segment.time, segment.time + segment.duration);
+    while (track.ranges.has(track.until)) {
+      const end = track.ranges.get(track.until);
+      track.ranges.delete(track.until);
+      track.until = end;
+    }
+    if (track.until < TARGET_SECONDS) return;
+    entry.ready.add(type);
+    const tracks = (media.bilibili || media.youtubeDash)?.tracks;
+    if (media.kind === 'dash' && tracks?.some(item => !entry.ready.has(item.type))) return;
+    entry.finish();
   }
   function prefix(media, response) {
     const entry = pending;
@@ -53,5 +73,5 @@ export function publicPreroll(onReady) {
     stream.once('close', () => { if (entry.flush === release) entry.flush = undefined; });
     return stream;
   }
-  return { begin, cancel, prefix, active: room => !!pending && pending.media === room.media };
+  return { begin, cancel, prefix, buffered, active: room => !!pending && pending.media === room.media };
 }

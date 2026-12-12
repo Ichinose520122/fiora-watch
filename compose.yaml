@@ -13,12 +13,14 @@ services:
       MEDIA_ALLOWED_HOSTS: ${MEDIA_ALLOWED_HOSTS:-ani.girigirilove.com,akua.girigirilove.com}
       CACHE_GB: ${CACHE_GB:-20}
       MAX_DOWNLOAD_GB: ${MAX_DOWNLOAD_GB:-4}
+      WATCH_PREFETCH_CONCURRENCY: ${WATCH_PREFETCH_CONCURRENCY:-3}
+      WATCH_RELAY_LIMIT: ${WATCH_RELAY_LIMIT:-256}
     volumes:
       - watch_data:/data
       - ./library:/library:ro
-    mem_limit: 512m
-    cpus: 1.0
-    pids_limit: 100
+    mem_limit: ${WATCH_MEMORY_LIMIT:-512m}
+    cpus: ${WATCH_CPU_LIMIT:-1.0}
+    pids_limit: ${WATCH_PIDS_LIMIT:-100}
     read_only: true
     tmpfs:
       - /tmp:size=16m

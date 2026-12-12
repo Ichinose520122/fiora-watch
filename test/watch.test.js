@@ -111,6 +111,14 @@ test('configuration requires dedicated strong secret and HTTPS outside localhost
   assert.throws(() => loadConfig({ WATCH_SHARED_SECRET: 'short' }));
   assert.throws(() => loadConfig({ WATCH_SHARED_SECRET: secret, WATCH_PUBLIC_URL: 'http://watch.example.com' }));
   assert.equal(loadConfig({ WATCH_SHARED_SECRET: secret }).audience, 'http://localhost:9300');
+  const defaults = loadConfig({ WATCH_SHARED_SECRET: secret });
+  assert.equal(defaults.relayLimit, 256);
+  assert.equal(defaults.prefetchConcurrency, 3);
+  const custom = loadConfig({ WATCH_SHARED_SECRET: secret, WATCH_PREFETCH_CONCURRENCY: '4', WATCH_RELAY_LIMIT: '384' });
+  assert.equal(custom.relayLimit, 384);
+  assert.equal(custom.prefetchConcurrency, 4);
+  for (const value of ['0', '1.5', '9', 'foo']) assert.throws(() => loadConfig({ WATCH_SHARED_SECRET: secret, WATCH_PREFETCH_CONCURRENCY: value }), /WATCH_PREFETCH_CONCURRENCY/);
+  assert.throws(() => loadConfig({ WATCH_SHARED_SECRET: secret, WATCH_RELAY_LIMIT: '1025' }), /WATCH_RELAY_LIMIT/);
 });
 
 test('HTTP integration: ordinary members can search, select and play within their signed room', async t => {

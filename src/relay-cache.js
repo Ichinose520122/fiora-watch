@@ -24,7 +24,9 @@ function validRange(response, size) {
 export class RelayCache {
   constructor({ directory, settings, now = Date.now }) {
     this.directory = directory; this.settings = settings; this.now = now;
-    this.entries = new Map(); this.reservations = new Map(); this.closed = false; this.access = 0;
+    this.entries = new Map(); this.reservations = new Map(); this.closed = false;
+    this.flights = new Map();
+    this.totals = new Map(PROVIDERS.map(provider => [provider, { bytes: 0, reservedBytes: 0, pending: 0, lru: new Map() }]));
     this.serial = Promise.resolve();
     this.ready = this.initialize();
     this.timer = setInterval(() => { this.prune().catch(() => {}); }, 60_000);
@@ -48,71 +50,143 @@ export class RelayCache {
     this.serial = result.catch(() => {}); return result;
   }
   usage(provider) {
-    let bytes = 0; let entries = 0; let reservedBytes = 0;
-    for (const entry of this.entries.values()) if (entry.provider === provider) { bytes += entry.size; entries++; }
-    for (const entry of this.reservations.values()) if (entry.provider === provider) reservedBytes += entry.size;
-    return { bytes, entries, reservedBytes };
+    const { bytes, reservedBytes, lru } = this.totals.get(provider);
+    return { bytes, entries: lru.size, reservedBytes };
   }
   stats() { return Object.fromEntries(PROVIDERS.map(provider => [provider, this.usage(provider)])); }
-  slots(provider) { return this.usage(provider).entries + [...this.reservations.values()].filter(entry => entry.provider === provider).length; }
+  forget(id, entry) {
+    if (this.entries.get(id) !== entry) return;
+    const total = this.totals.get(entry.provider);
+    this.entries.delete(id); total.lru.delete(id); total.bytes -= entry.size;
+  }
   async remove(id, entry) {
     // Pin open readers: unlinking an open file on Unix retains its disk usage
     // until the last reader closes, so it must continue counting toward quota.
     if (this.entries.get(id) !== entry || entry.readers) return;
     // Keep accounting until unlink succeeds; a full/unavailable disk must not
     // permit subsequent admissions to exceed the configured physical quota.
-    try { await fs.unlink(entry.file); } catch (error) { if (error.code !== 'ENOENT') return; }
-    this.entries.delete(id);
+    entry.removing = true;
+    try { await fs.unlink(entry.file); } catch (error) {
+      if (error.code !== 'ENOENT') { entry.removing = false; return; }
+    }
+    this.forget(id, entry);
   }
   async pruneLocked() {
     for (const provider of PROVIDERS) {
       const policy = this.policy(provider);
-      for (const [id, entry] of this.entries) {
-        if (entry.provider === provider && (!policy.enabled || !policy.ttlMs || this.now() - entry.created >= policy.ttlMs)) await this.remove(id, entry);
+      const total = this.totals.get(provider);
+      for (const [id, entry] of [...total.lru]) {
+        if (!policy.enabled || !policy.ttlMs || this.now() - entry.created >= policy.ttlMs) await this.remove(id, entry);
       }
       for (const reservation of [...this.reservations.values()]) {
-        if (reservation.provider === provider && (!policy.enabled || !policy.ttlMs || this.usage(provider).bytes + this.usage(provider).reservedBytes > policy.maxBytes)) await reservation.stop();
+        if (reservation.provider === provider && (!policy.enabled || !policy.ttlMs || total.bytes + total.reservedBytes > policy.maxBytes)) await reservation.stop();
       }
-      const oldest = [...this.entries].filter(([, entry]) => entry.provider === provider).sort((a, b) => a[1].used - b[1].used);
-      for (const [id, entry] of oldest) {
-        if (this.usage(provider).bytes + this.usage(provider).reservedBytes <= policy.maxBytes) break;
+      for (const [id, entry] of total.lru) {
+        if (total.bytes + total.reservedBytes <= policy.maxBytes) break;
         await this.remove(id, entry);
       }
     }
   }
   async prune() { await this.ready; return this.locked(() => this.pruneLocked()); }
-  async warm(provider, key, load, options) {
+  fresh(id, policy) {
+    const entry = this.entries.get(id);
+    return entry && !entry.removing && policy.enabled && entry.size <= policy.maxBytes &&
+      this.now() - entry.created < policy.ttlMs ? entry : null;
+  }
+  async read(id, entry, signal) {
+    // Pin before the first await. Hits never queue behind unrelated disk I/O.
+    entry.readers++;
+    const { lru } = this.totals.get(entry.provider);
+    lru.delete(id); lru.set(id, entry);
+    let handle;
+    try {
+      handle = await fs.open(entry.file, 'r');
+      signal?.throwIfAborted();
+      const response = handle.createReadStream({ signal });
+      response.once('close', () => { entry.readers--; });
+      response.headers = { ...entry.headers }; response.statusCode = entry.statusCode;
+      return { response, url: entry.url, cached: true };
+    } catch (error) {
+      entry.readers--;
+      await handle?.close().catch(() => {});
+      if (error.code === 'ENOENT') this.forget(id, entry);
+      signal?.throwIfAborted();
+      return null;
+    }
+  }
+  has(provider, key) {
+    return !!this.fresh(JSON.stringify([provider, key]), this.policy(provider));
+  }
+  async warm(provider, key, load, options = {}) {
+    await this.ready;
     const id = JSON.stringify([provider, key]);
     const policy = this.policy(provider);
     if (!this.available || this.closed || !policy.enabled) return false;
-    const entry = this.entries.get(id);
-    if ((entry && this.now() - entry.created < policy.ttlMs) || this.reservations.has(id)) return true;
+    if (this.fresh(id, policy)) return true;
+    const total = this.totals.get(provider);
+    if (!total || (!this.flights.has(id) && (total.bytes + total.reservedBytes >= policy.maxBytes ||
+        total.lru.size + total.pending >= RELAY_CACHE_MAX_ENTRIES))) return false;
     const result = await this.open(provider, key, load, { ...options, background: true });
+    if (!result) return false;
     if (!result.recording || result.cached) { result.response.destroy(); return !!result.cached; }
-    for await (const chunk of result.response) { options.signal.throwIfAborted(); }
+    for await (const chunk of result.response) options.signal?.throwIfAborted();
     return this.entries.has(id);
   }
-  async open(provider, key, loadUpstream, { signal, cacheable = () => true, background = false } = {}) {
+  wait(flight, signal, ms) {
+    return new Promise(resolve => {
+      const finish = value => {
+        clearTimeout(timer); flight.delete(finish);
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      };
+      const abort = () => finish(false);
+      const timer = setTimeout(abort, ms);
+      flight.add(finish);
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+  }
+  async open(provider, key, loadUpstream, options = {}) {
+    const { signal, background, waitMs = 3000 } = options;
     await this.ready;
-    signal?.throwIfAborted();
     const id = JSON.stringify([provider, key]);
-    if (!this.closed && this.available && PROVIDERS.includes(provider)) {
-      const hit = await this.locked(async () => {
-        await this.pruneLocked();
-        const entry = this.entries.get(id);
-        const current = this.policy(provider);
-        if (!entry || !current.enabled || !current.ttlMs || entry.size > current.maxBytes || this.now() - entry.created >= current.ttlMs) return null;
-        // Opening before returning permits a missing cache file to fall back to upstream.
-        let handle;
-        try { handle = await fs.open(entry.file, 'r'); } catch { this.entries.delete(id); return null; }
-        entry.used = ++this.access; entry.readers = (entry.readers || 0) + 1;
-        const response = handle.createReadStream({ signal });
-        response.once('close', () => { entry.readers--; });
-        response.headers = { ...entry.headers }; response.statusCode = entry.statusCode;
-        return { response, url: entry.url, cached: true };
-      });
-      if (hit) return hit;
+    const bypass = () => background ? null : loadUpstream();
+    const deadline = performance.now() + waitMs;
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      const policy = this.policy(provider);
+      if (this.closed || !this.available || !this.totals.has(provider) || !policy.enabled || !policy.ttlMs || !policy.maxBytes) return bypass();
+      const entry = this.fresh(id, policy);
+      if (entry) {
+        const hit = await this.read(id, entry, signal);
+        if (hit) return hit;
+      }
+      const existing = this.flights.get(id);
+      if (existing) {
+        // If the first writer disconnects, still coalesce one replacement
+        // writer without restarting the original wait budget.
+        const remaining = deadline - performance.now();
+        const retry = attempt < 2 && remaining > 0 && await this.wait(existing, signal, remaining);
+        signal?.throwIfAborted();
+        if (retry) continue;
+        return bypass();
+      }
+      // Register before the upstream request. Only the leader streams into a
+      // temporary file. Followers open independent readers after atomic rename.
+      const flight = new Set();
+      this.flights.set(id, flight);
+      const finish = retry => {
+        if (this.flights.get(id) !== flight) return;
+        this.flights.delete(id);
+        for (const notify of flight) notify(retry);
+      };
+      try {
+        const result = await this.record(provider, id, loadUpstream, options, finish);
+        if (!result.recording) finish(false);
+        return result;
+      } catch (error) { finish(true); throw error; }
     }
+  }
+  async record(provider, id, loadUpstream, { signal, cacheable = () => true, background = false }, finish) {
     const upstream = await loadUpstream();
     const source = upstream.response;
     const sizeHeader = source.headers?.['content-length'];
@@ -127,7 +201,12 @@ export class RelayCache {
     let preparationError;
     const preparationFailure = error => { preparationError = error; };
     source.on('error', preparationFailure);
+    const total = this.totals.get(provider);
     const writer = { provider, size, active: true, pending: Promise.resolve() };
+    const release = () => {
+      if (this.reservations.get(id) !== writer) return;
+      this.reservations.delete(id); total.pending--; total.reservedBytes -= size;
+    };
     const stem = `relay-${randomUUID()}`;
     writer.file = path.join(this.directory, `${stem}.tmp`);
     writer.stop = () => {
@@ -141,22 +220,26 @@ export class RelayCache {
           // component is a regular file, so there are no disk bytes to reserve.
           if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return;
         }
-        if (this.reservations.get(id) === writer) this.reservations.delete(id);
+        release();
       })();
       return writer.cleanup;
     };
     const admitted = await this.locked(async () => {
-      await this.pruneLocked();
       const current = this.policy(provider);
+      const stale = this.entries.get(id);
+      if (stale && !this.fresh(id, current)) await this.remove(id, stale);
       if (this.closed || this.reservations.has(id) || this.entries.has(id) || !current.enabled || !current.ttlMs || size > current.maxBytes) return false;
-      // Speculative traffic must not evict data already stored for viewers.
-      if (background && (this.usage(provider).bytes + this.usage(provider).reservedBytes + size > current.maxBytes || this.slots(provider) >= RELAY_CACHE_MAX_ENTRIES)) return false;
-      for (const [oldId, entry] of [...this.entries].filter(([, entry]) => entry.provider === provider).sort((a, b) => a[1].used - b[1].used)) {
-        if (this.usage(provider).bytes + this.usage(provider).reservedBytes + size <= current.maxBytes && this.slots(provider) < RELAY_CACHE_MAX_ENTRIES) break;
-        await this.remove(oldId, entry);
+      const full = () => total.bytes + total.reservedBytes + size > current.maxBytes || total.lru.size + total.pending >= RELAY_CACHE_MAX_ENTRIES;
+      if (full()) {
+        // Speculative traffic never evicts data already stored for viewers.
+        if (background) return false;
+        for (const [oldId, entry] of total.lru) {
+          await this.remove(oldId, entry);
+          if (!full()) break;
+        }
+        if (full()) return false;
       }
-      if (this.usage(provider).bytes + this.usage(provider).reservedBytes + size > current.maxBytes || this.slots(provider) >= RELAY_CACHE_MAX_ENTRIES) return false;
-      this.reservations.set(id, writer);
+      this.reservations.set(id, writer); total.pending++; total.reservedBytes += size;
       try { writer.handle = await fs.open(writer.file, 'wx', 0o600); }
       catch { await writer.stop(); return false; }
       return true;
@@ -212,8 +295,9 @@ export class RelayCache {
               if (!writer.active || this.closed || !current.enabled || !current.ttlMs || this.reservations.get(id) !== writer) return;
               const file = path.join(this.directory, `${stem}.cache`);
               await fs.rename(writer.file, file);
-              this.entries.set(id, { provider, size, file, url: upstream.url, statusCode: source.statusCode, headers: { ...source.headers }, created: this.now(), used: ++this.access, readers: 0 });
-              this.reservations.delete(id); complete = true;
+              const entry = { provider, size, file, url: upstream.url, statusCode: source.statusCode, headers: { ...source.headers }, created: this.now(), readers: 0 };
+              this.entries.set(id, entry); total.lru.set(id, entry); total.bytes += size;
+              release(); complete = true; finish(true);
             });
           }
         })().catch(() => {}).finally(async () => {
@@ -229,6 +313,7 @@ export class RelayCache {
         (complete ? Promise.resolve() : writer.stop()).then(() => callback(error), () => callback(error));
       },
     });
+    response.once('close', () => finish(!complete));
     response.headers = { ...source.headers }; response.statusCode = source.statusCode;
     const sourceError = error => response.destroy(error);
     const sourceAborted = () => response.destroy(new Error('Upstream response aborted'));
@@ -242,7 +327,10 @@ export class RelayCache {
     return { ...upstream, response, recording: true };
   }
   async close() {
-    this.closed = true; clearInterval(this.timer); await this.ready;
+    this.closed = true; clearInterval(this.timer);
+    for (const flight of this.flights.values()) for (const notify of flight) notify(false);
+    this.flights.clear();
+    await this.ready;
     await this.locked(async () => { for (const writer of [...this.reservations.values()]) await writer.stop(); });
   }
 }

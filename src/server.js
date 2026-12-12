@@ -57,8 +57,9 @@ export function createApp(config, dependencies = {}) {
   const platformRelays = new Map(Object.entries(socialHosts).map(([provider, hosts]) => [provider, new MediaRelay(hosts, dependencies.requestMedia)]));
   const relayFor = media => platformRelays.get(media?.provider) || defaultRelay;
   const relayStreams = new Set();
+  const relayLimit = config.relayLimit ?? 256;
   function relayFull(req) {
-    if (relayStreams.size >= 256) return true;
+    if (relayStreams.size >= relayLimit) return true;
     const shared = req.room.id === PUBLIC;
     let count = 0, own = 0;
     for (const active of relayStreams) {
@@ -68,14 +69,17 @@ export function createApp(config, dependencies = {}) {
     }
     return false;
   }
-  const relayCache = new RelayCache({ directory: path.join(config.dataDir, 'relay-cache'), settings: () => cachePolicies(store.data.settings?.relayCache) });
-  const prefetch = new RelayPrefetch(() => relayStreams.size > 0);
+  let policies = cachePolicies(store.data.settings?.relayCache);
+  const relayCache = new RelayCache({ directory: path.join(config.dataDir, 'relay-cache'), settings: () => policies });
+  const congested = () => relayStreams.size >= Math.ceil(relayLimit * 0.75);
+  const prefetch = new RelayPrefetch(congested, config.prefetchConcurrency ?? 3);
   const prefetchEnabled = () => store.data.settings?.prefetch !== false;
   const bufferWaitSeconds = () => store.data.settings?.bufferWaitSeconds ?? 20;
   const prefetchMinutes = () => store.data.settings?.prefetchMinutes ?? 5;
   let bufferedMp4Streams = 0;
   async function forwardMedia(response, res, media, range) {
-    const prefix = preroll.prefix(media, response);
+    const timed = media.kind !== 'mp4' && prefetchEnabled() && relayCache.policy(cacheProvider(media)).enabled;
+    const prefix = !timed && preroll.prefix(media, response);
     if (prefix) return pipeline(response, prefix, res);
     // Native players commonly use an open-ended GET. Read ahead on that same
     // connection instead of issuing a competing request for the same bytes.
@@ -172,7 +176,7 @@ export function createApp(config, dependencies = {}) {
       streams.delete(stream);
     }
     if (!cinema.settings.enabled) pauseEmpty(room);
-    else publish(room);
+    else { publish(room); checkEmpty(room); }
   }
   app.get('/api/settings/cinema', admin, (_req, res) => res.json(cinema.settings));
   app.post('/api/settings/cinema', admin, (req, res) => {
@@ -203,6 +207,7 @@ export function createApp(config, dependencies = {}) {
     const seconds = req.body?.bufferWaitSeconds ?? bufferWaitSeconds();
     if (!Number.isInteger(seconds) || seconds < 15 || seconds > 30) throw new Error('缓冲等待上限应为 15 至 30 秒');
     store.data.settings = { ...store.data.settings, bufferWaitSeconds: seconds, prefetchMinutes: minutes, delivery: 'proxy', bilibiliDelivery: 'proxy', prefetch: enabled, relayCache: settings };
+    policies = cachePolicies(settings);
     prefetch.cancel();
     store.save(); await relayCache.prune(); res.json(playbackSettings());
   });
@@ -300,13 +305,16 @@ export function createApp(config, dependencies = {}) {
   const isSegment = (url, type) => /^(video|audio)\//i.test(type || '') || /\.(ts|m4s|mp4|m4a|aac|webm)(?:[?#]|$)/i.test(url);
 
   // Observe only authorized foreground GETs. A manifest alone never downloads every rendition.
-  function observeGet(req, revision, url, range, response, load) {
-    const { room, session, grant } = req;
+  function audienceExpiry(room) {
+    let expires = 0;
+    for (const stream of streams) if (stream.room === room) expires = Math.max(expires, stream.grant.expires);
+    return expires;
+  }
+  function observeGet(room, revision, url, range, response, load, type) {
     const media = room.media, provider = cacheProvider(media);
     if (!provider || !prefetchEnabled() || !relayCache.policy(provider).enabled) return;
     const valid = () => room.media === media && room.revision === revision && !room.paused &&
-      prefetchEnabled() && relayCache.policy(provider).enabled && grant.expires > Date.now() &&
-      [...streams].some(stream => stream.room === room && stream.session === session && stream.grant === grant);
+      prefetchEnabled() && relayCache.policy(provider).enabled && audienceExpiry(room) > Date.now();
     const contentRange = response.headers['content-range'];
     if (media.kind === 'dash' && response.statusCode === 206) {
       const start = /^bytes (\d+)-/.exec(contentRange || '');
@@ -321,12 +329,14 @@ export function createApp(config, dependencies = {}) {
     }
     response.once('end', () => {
       if (!valid()) return;
-      const plan = prefetch.ahead(media, url, range, position(room), prefetchMinutes() * 60) ||
-        (media.kind === 'mp4' && { lane: url, tasks: mp4Ahead(url, range, contentRange) });
-      if (!plan) return;
-      prefetch.queue(room, plan.lane, plan.tasks, valid, (task, interrupt) => {
-        const signal = AbortSignal.any([interrupt, AbortSignal.timeout(Math.max(1, grant.expires - Date.now()))]);
-        return relayCache.warm(provider, cacheKey(room, task.url, task.range), () => load(task, signal), {
+      const plan = prefetch.match(media, url, range);
+      if (!plan && media.kind !== 'mp4') return;
+      if (plan && preroll.active(room) && relayCache.has(provider, cacheKey(room, url, range))) {
+        preroll.buffered(media, plan.lane, plan.current, type);
+      }
+      const warm = async (task, interrupt) => {
+        const signal = AbortSignal.any([interrupt, AbortSignal.timeout(Math.max(1, audienceExpiry(room) - Date.now()))]);
+        const ok = await relayCache.warm(provider, cacheKey(room, task.url, task.range), () => load(task, signal), {
           signal, cacheable: upstream => {
             const source = upstream.response;
             if (relayFor(media).isManifest(task, upstream) || (!task.range && source.statusCode !== 200)) return false;
@@ -334,7 +344,11 @@ export function createApp(config, dependencies = {}) {
             return media.kind === 'dash' || isSegment(task.url, source.headers['content-type']);
           },
         });
-      });
+        if (ok && plan && !signal.aborted && valid()) preroll.buffered(media, plan.lane, task, type);
+        return ok;
+      };
+      if (plan) prefetch.follow(room, plan, valid, warm, () => position(room), prefetchMinutes() * 60);
+      else prefetch.queue(room, url, mp4Ahead(url, range, contentRange), valid, warm);
     });
   }
   // Signed URLs may expire mid-film. Only resume a byte range against the same encoded file.
@@ -386,7 +400,7 @@ export function createApp(config, dependencies = {}) {
     const selection = { id: req.room.id, mediaVersion: req.room.mediaVersion, media };
     const revision = req.room.revision;
     const active = { room: req.room.id, session: req.session, grant: req.grant, controller }; relayStreams.add(active);
-    prefetch.interrupt();
+    if (congested()) prefetch.interrupt();
     const expiry = setTimeout(() => controller.abort(), Math.max(1, req.grant.expires - Date.now()));
     const abort = () => controller.abort(); res.on('close', abort);
     try {
@@ -424,7 +438,7 @@ export function createApp(config, dependencies = {}) {
       res.status(response.statusCode).type(/^(?:video\/|audio\/|application\/(?:octet-stream|mp4)(?:;|$))/i.test(contentType) ? contentType : media.kind === 'mp4' ? 'video/mp4' : 'application/octet-stream');
       for (const name of ['content-length', 'content-range', 'accept-ranges', 'content-encoding']) if (response.headers[name]) res.set(name, response.headers[name]);
       if (req.method === 'HEAD') { response.destroy(); return res.end(); }
-      observeGet(req, revision, resource.url, range, response, (task, signal) => relay.open({ url: task.url, manifest: false }, task.range || undefined, signal));
+      observeGet(req.room, revision, resource.url, range, response, (task, signal) => relay.open({ url: task.url, manifest: false }, task.range || undefined, signal), media.youtubeDash ? req.query.resource : undefined);
       await forwardMedia(response, res, media, range);
     } catch (error) { if (!res.headersSent && !res.destroyed) next(error); else res.destroy(); }
     finally { relayStreams.delete(active); clearTimeout(expiry); res.off('close', abort); controller.abort(); prefetch.wake(); }
@@ -474,7 +488,7 @@ export function createApp(config, dependencies = {}) {
     if (relayFull(req)) return res.status(503).json({ error: '播放请求过多，请稍后重试' });
     const controller = new AbortController();
     const active = { room: req.room.id, session: req.session, grant: req.grant, controller }; relayStreams.add(active);
-    prefetch.interrupt();
+    if (congested()) prefetch.interrupt();
     const expiry = setTimeout(() => controller.abort(), Math.max(1, req.grant.expires - Date.now()));
     const abort = () => controller.abort(); res.on('close', abort);
     try {
@@ -505,7 +519,7 @@ export function createApp(config, dependencies = {}) {
       for (const name of ['content-length', 'content-range', 'accept-ranges']) if (response.headers[name]) res.set(name, response.headers[name]);
       if (response.statusCode === 416 || req.method === 'HEAD') { response.destroy(); if (response.statusCode === 416) res.set('Content-Length', '0'); return res.end(); }
       const track = media.bilibili.tracks[index];
-      if (mediaUrl(track.url) === trackUrl) observeGet(req, revision, trackUrl, range, response, (task, signal) => requestTrack(track, task.range, signal));
+      if (mediaUrl(track.url) === trackUrl) observeGet(req.room, revision, trackUrl, range, response, (task, signal) => requestTrack(track, task.range, signal), track.type);
       await forwardMedia(response, res, media, range);
     } catch (error) { if (!res.headersSent && !res.destroyed) next(error); else res.destroy(); }
     finally { relayStreams.delete(active); clearTimeout(expiry); res.off('close', abort); controller.abort(); prefetch.wake(); }
@@ -582,6 +596,7 @@ export function createApp(config, dependencies = {}) {
   let closing = false;
   function checkEmpty(room) {
     if (closing || room.id !== PUBLIC || [...streams].some(s => s.room === room)) return;
+    prefetch.cancel(room);
     clearTimeout(emptyTimer);
     emptyTimer = setTimeout(() => pauseEmpty(room), 10000);
     emptyTimer.unref();
@@ -755,11 +770,13 @@ export function createApp(config, dependencies = {}) {
     const session = req.session; sessions.delete(cookieId(req));
     if (session.user.guest) cinema.forget(session.user.id);
     for (const grant of Object.values(session.grants)) grant.expires = 0;
-    prefetch.interrupt();
     for (const active of relayStreams) if (active.session === session) active.controller.abort();
     const affectedRooms = new Set();
     for (const stream of streams) if (stream.session === session) { stream.res.end(); streams.delete(stream); affectedRooms.add(stream.room); }
-    for (const room of affectedRooms) publish(room);
+    for (const room of affectedRooms) {
+      if (audienceExpiry(room) <= Date.now()) prefetch.cancel(room);
+      publish(room); checkEmpty(room);
+    }
     res.clearCookie('watch_session', { path: '/' }); res.json({ ok: true });
   });
   app.use('/media', authenticate, (req, res) => {
@@ -803,6 +820,7 @@ export function createApp(config, dependencies = {}) {
         else stream.res.write('event: clock\ndata: ' + Date.now() + '\n\n');
       } else stream.res.write(`data: ${JSON.stringify(snapshot(stream.room, stream.session, stream.grant))}\n\n`);
     }
+    prefetch.tick();
     for (const [id, session] of sessions) if (!(session.removedUntil > now) && !Object.values(session.grants).some(grant => grant.expires > now)) {
       account.cancel(id); sessions.delete(id);
       if (session.user.guest) cinema.forget(session.user.id);

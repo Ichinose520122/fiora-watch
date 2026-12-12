@@ -9,7 +9,14 @@ export function loadConfig(env = process.env) {
   }
   if (!env.WATCH_SHARED_SECRET || env.WATCH_SHARED_SECRET.length < 32) throw new Error('WATCH_SHARED_SECRET 必须至少 32 字符，且与 Fiora 的 WatchSharedSecret 一致');
   const positive = (value, fallback) => { const number = Number(value || fallback); if (!Number.isFinite(number) || number <= 0) throw new Error('容量或端口配置无效'); return number; };
+  function limit(name, fallback, max) {
+    const value = Number(env[name] || fallback);
+    if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(name + ' 必须是 1 至 ' + max + ' 的整数');
+    return value;
+  }
   return {
+    prefetchConcurrency: limit('WATCH_PREFETCH_CONCURRENCY', 3, 8),
+    relayLimit: limit('WATCH_RELAY_LIMIT', 256, 1024),
     port: positive(env.PORT, 9300), host: env.HOST || '0.0.0.0',
     audience: publicUrl.origin, issuer: issuer.origin, secret: env.WATCH_SHARED_SECRET,
     dataDir: path.resolve(env.DATA_DIR || 'data'), libraryDir: path.resolve(env.LIBRARY_DIR || 'library'),

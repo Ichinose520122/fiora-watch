@@ -22,7 +22,7 @@ export function hlsSegments(text, base) {
         if (!Number.isSafeInteger(lastEnd) || lastEnd < start) return [];
         range = 'bytes=' + start + '-' + lastEnd;
       } else lastEnd = undefined;
-      if (!gap) segments.push({ time, url, range });
+      if (!gap) segments.push({ time, duration, url, range });
       gap = false;
       time += duration; duration = 0; lastUrl = url; bytes = undefined;
     }
@@ -50,7 +50,7 @@ export function dashSegments(buffer, offset, url) {
     for (let i = 0; i < count; i++, pos += 12) {
       const length = data.readUInt32BE(pos), duration = data.readUInt32BE(pos + 4);
       if (!length || length >= 0x80000000 || !duration || !Number.isSafeInteger(start + length)) return [];
-      segments.push({ time, url, range: 'bytes=' + start + '-' + (start + length - 1) });
+      segments.push({ time, duration: duration / scale, url, range: 'bytes=' + start + '-' + (start + length - 1) });
       start += length; time += duration / scale;
     }
     return segments;
@@ -73,7 +73,9 @@ export function mp4Ahead(url, range, contentRange) {
 export class RelayPrefetch {
   indexes = new Map();
   plans = new Map();
-  constructor(busy) { this.busy = busy; }
+  active = new Map();
+  windows = new Map();
+  constructor(busy, concurrency = 1) { this.busy = busy; this.concurrency = concurrency; }
 
   remember(media, lane, segments) {
     if (!segments.length) return;
@@ -85,22 +87,55 @@ export class RelayPrefetch {
     this.indexes.set(offsets, { media, lane, segments, singleTrack });
   }
 
-  ahead(media, url, range, position, seconds = 300) {
+  match(media, url, range) {
     const key = JSON.stringify([url, range || '']);
     for (const [offsets, index] of this.indexes) {
       if (index.media !== media || (index.singleTrack && index.lane !== url)) continue;
       const i = offsets.get(index.singleTrack ? range : key);
       if (i === undefined) continue;
-      const tasks = [];
-      for (let n = i + 1; n < index.segments.length && tasks.length < 256; n++) {
-        const segment = index.segments[n];
-        if (segment.time >= position + seconds) break;
-        if (segment.time >= position) tasks.push(segment);
-      }
-      return { lane: index.lane, tasks };
+      return { lane: index.lane, current: index.segments[i], segments: index.segments };
     }
   }
 
+  // Extend a selected track from the room clock, even if the viewer that
+  // selected it disconnects. A new GET renews demand without rewinding work.
+  follow(room, plan, valid, warm, clock, seconds) {
+    if (this.closed || !valid()) return;
+    const key = JSON.stringify([room.id, plan.lane]);
+    const previous = this.windows.get(key);
+    if (!previous && this.windows.size >= 24) return;
+    if (previous && previous.segments === plan.segments && previous.valid()) {
+      previous.lastSeen = Date.now();
+      return;
+    }
+    const window = { room, ...plan, valid, warm, clock, seconds, next: 0, lastSeen: Date.now() };
+    this.windows.set(key, window);
+    this.extend(key, window);
+  }
+
+  extend(key, window) {
+    const { room, segments, valid, warm, clock, seconds, lane } = window;
+    if (!valid() || Date.now() - window.lastSeen > 90000) {
+      this.windows.delete(key); this.plans.delete(key);
+      return;
+    }
+    if (this.plans.has(key)) return;
+    const start = clock(), tasks = [];
+    while (window.next < segments.length && tasks.length < 256) {
+      const segment = segments[window.next];
+      if (segment.time >= start + seconds) break;
+      window.next++;
+      if (segment.time + segment.duration <= start || segment === window.current) continue;
+      tasks.push(segment);
+    }
+    this.queue(room, lane, tasks, valid, warm);
+  }
+
+  tick() {
+    for (const [key, window] of this.windows) this.extend(key, window);
+    for (const { plan, controller } of this.active.values()) if (!plan.valid()) controller.abort();
+    this.wake();
+  }
   queue(room, lane, tasks, valid, warm) {
     if (this.closed || !tasks.length || !valid()) return;
     const key = JSON.stringify([room.id, lane]);
@@ -109,38 +144,55 @@ export class RelayPrefetch {
     this.wake();
   }
 
-  interrupt() { this.controller?.abort(); }
+  interrupt() {
+    for (const { controller } of this.active.values()) controller.abort();
+  }
   cancel(room) {
-    for (const [key, plan] of this.plans) if (!room || plan.room === room) this.plans.delete(key);
-    if (!room || this.activeRoom === room) this.interrupt();
+    for (const pending of [this.windows, this.plans]) {
+      for (const [key, plan] of pending) if (!room || plan.room === room) pending.delete(key);
+    }
+    for (const { plan, controller } of this.active.values()) {
+      if (!room || plan.room === room) { plan.cancelled = true; controller.abort(); }
+    }
   }
   close() { this.closed = true; clearTimeout(this.timer); this.cancel(); this.indexes.clear(); }
 
   wake() {
-    if (this.closed || this.timer || this.controller || this.busy() || !this.plans.size) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.run(); }, 150);
+    if (this.closed || this.timer || this.active.size >= this.concurrency || this.busy() || !this.plans.size) return;
+    this.timer = setTimeout(() => { this.timer = null; this.run(); }, 50);
     this.timer.unref();
   }
-  async run() {
-    if (this.closed || this.busy()) return;
-    const entry = this.plans.entries().next().value;
-    if (!entry) return;
-    const [key, plan] = entry;
-    // Rotate after one segment so the audio track and other rooms get a turn.
-    this.plans.delete(key);
-    if (!plan.valid()) { this.wake(); return; }
-    this.plans.set(key, plan);
-    const controller = new AbortController();
-    this.controller = controller; this.activeRoom = plan.room;
+  run() {
+    while (!this.closed && !this.busy() && this.active.size < this.concurrency && this.plans.size) {
+      // Round-robin across rooms and tracks, including separate audio lanes.
+      const [key, plan] = this.plans.entries().next().value;
+      this.plans.delete(key);
+      if (!plan.valid()) continue;
+      const task = plan.tasks.shift();
+      if (plan.tasks.length) this.plans.set(key, plan);
+      const id = JSON.stringify([plan.room.id, plan.room.mediaVersion, task.url, task.range]);
+      if (this.active.has(id)) continue;
+      const controller = new AbortController();
+      this.active.set(id, { controller, plan });
+      void this.fetch(key, plan, task, id, controller);
+    }
+  }
+  async fetch(key, plan, task, id, controller) {
+    let ok = false;
     try {
-      const ok = await plan.warm(plan.tasks[0], AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]));
-      if (!controller.signal.aborted) {
-        if (ok) plan.tasks.shift(); else plan.tasks.length = 0;
-      }
-    } catch { if (!controller.signal.aborted) plan.tasks.length = 0; }
+      ok = await plan.warm(task, AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]));
+    } catch { /* A speculative fetch must never fail playback. */ }
     finally {
-      if (this.plans.get(key) === plan && !plan.tasks.length) this.plans.delete(key);
-      this.controller = null; this.activeRoom = null; this.wake();
+      this.active.delete(id);
+      const current = this.plans.get(key);
+      if (controller.signal.aborted && !plan.cancelled && !this.closed && plan.valid() && (!current || current === plan)) {
+        plan.tasks.unshift(task);
+        this.plans.set(key, plan);
+      } else if (!ok && !controller.signal.aborted) {
+        if (current === plan) this.plans.delete(key);
+        if (this.windows.get(key)?.warm === plan.warm) this.windows.delete(key);
+      }
+      this.wake();
     }
   }
 }

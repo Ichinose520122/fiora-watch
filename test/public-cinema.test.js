@@ -7,11 +7,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { createApp } from '../src/server.js';
 import { signTicket } from '../src/auth.js';
+import { publicPreroll } from '../src/public-preroll.js';
 
 const privateRoom = 'f'.repeat(24);
 const auth = response => response.headers.get('set-cookie').split(';')[0];
 
-async function fixture(t) {
+async function fixture(t, overrides = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-public-'));
   const config = { dataDir, libraryDir: path.join(dataDir, 'library'), audience: 'http://localhost:9300',
     issuer: 'http://localhost:9200', hosts: ['cdn.example.com'], secret: randomBytes(32).toString('hex') };
@@ -26,6 +27,7 @@ async function fixture(t) {
       response.statusCode = 200;
       return { response, url };
     },
+    ...overrides,
   });
   const server = instance.app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -137,6 +139,66 @@ test('public comments use SSE and stay out of Fiora; moderation and delegated co
   await moderate(guestId, 'kick');
   assert.equal((await join(guest)).status, 403);
   assert.deepEqual(await events('closed'), {});
+});
+
+test('public HLS waits for twelve continuous seconds of cached media despite out-of-order completion', async t => {
+  const gate = Promise.withResolvers(), last = Promise.withResolvers();
+  const seen = [];
+  const { configure, join, state, request, admin, open } = await fixture(t, {
+    resolve: async url => ({ title: 'VOD', kind: 'hls', url }),
+    requestMedia: async url => {
+      const manifest = url.endsWith('.m3u8');
+      if (url.endsWith('/1.ts')) await gate.promise;
+      const data = manifest ? Buffer.from('#EXTM3U\n#EXTINF:4,\n0.ts\n#EXTINF:4,\n1.ts\n#EXTINF:4,\n2.ts\n#EXT-X-ENDLIST') : Buffer.alloc(600000, 42);
+      const response = Readable.from([data]);
+      response.headers = { 'content-length': String(data.length), 'content-type': manifest ? 'application/vnd.apple.mpegurl' : 'video/mp2t' };
+      response.statusCode = 200;
+      if (!manifest) seen.push(url);
+      if (url.endsWith('/2.ts')) last.resolve();
+      return { response, url };
+    },
+  });
+  await configure({ enabled: true });
+  await join(admin);
+  const guest = auth(await join());
+  await open(guest);
+  await open(admin);
+  await request('/api/media', admin, { mode: 'online', url: 'https://cdn.example.com/v.m3u8', revision: 0 });
+  const initial = await state(guest);
+  const manifest = await (await request(initial.media.url, guest)).text();
+  const first = manifest.split('\n').find(line => line.startsWith('/api/'));
+  try {
+    assert.equal((await (await request(first, guest)).arrayBuffer()).byteLength, 600000);
+    await request('/api/logout', guest, {});
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('third segment did not start')), 3000);
+      last.promise.then(() => { clearTimeout(timer); resolve(); });
+    });
+    assert.equal((await state(admin)).priming, true);
+  } finally { gate.resolve(); }
+  for (let i = 0; i < 100 && (await state(admin)).priming; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  const ready = await state(admin);
+  assert.equal(ready.priming, false);
+  assert.ok(ready.updatedAt < initial.updatedAt);
+  assert.equal(seen.length, 3);
+});
+
+test('DASH preroll counts contiguous ranges once per track and ignores old selections', () => {
+  const media = { kind: 'dash', youtubeDash: { tracks: [{ type: 'audio' }, { type: 'video' }] } };
+  const room = { media, revision: 1 };
+  let starts = 0;
+  const preroll = publicPreroll(() => starts++);
+  preroll.begin(room);
+  const send = (type, time) => preroll.buffered(media, type, { time, duration: 6 }, type);
+  send('audio', 0); send('audio', 6); send('video', 6); send('video', 6);
+  assert.equal(starts, 0);
+  send('video', 0);
+  assert.equal(starts, 1);
+  room.media = { kind: 'hls' };
+  preroll.begin(room);
+  send('video', 0); send('video', 6);
+  assert.equal(starts, 1);
+  preroll.cancel();
 });
 
 test('public relay buffers real data before shared start and one viewer cannot hold the room', async t => {
