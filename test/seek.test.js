@@ -89,6 +89,18 @@ test('ordinary clock updates do not keep seeking a playing decoder during a stal
   assert.equal(f.video.currentTime, 15);
 });
 
+test('public playback tolerates small delays and catches up only after buffering', async () => {
+  const f = fixture(); await flush();
+  const tick = ms => f.receive({ ...f.state(), paused: false, serverTime: ms, cinema: { driftSeconds: 8, announcement: '', name: 'Public' } });
+  f.video.played = { length: 1 }; f.video.paused = false; f.video.readyState = 4;
+  tick(7000);
+  assert.equal(f.video.currentTime, 10);
+  f.video.readyState = 2; tick(11000);
+  assert.equal(f.video.currentTime, 10);
+  f.video.readyState = 4; tick(12000);
+  assert.equal(f.video.currentTime, 22);
+});
+
 test('cancelled drag restores room time and superseded queued positions are never sent', async () => {
   const f = fixture(); await flush(); f.command('seek', 100); f.command('seek-start');
   f.receive(f.state(25, 2)); f.command('seek-cancel');

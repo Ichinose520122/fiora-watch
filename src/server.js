@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyTicket, randomId } from './auth.js';
+import { PUBLIC, createCinema } from './public-cinema.js';
+import { publicPreroll } from './public-preroll.js';
 import { Store, control, position } from './store.js';
 import { MediaLibrary, safeFile } from './media.js';
 import { resolveMedia } from './resolver.js';
@@ -34,6 +36,11 @@ export function createApp(config, dependencies = {}) {
   const app = express();
   const store = dependencies.store || new Store(config.dataDir);
   const sessions = new Map(); const streams = new Set(); const limits = new Map();
+  const cinema = createCinema(store, streams);
+  const preroll = publicPreroll(room => {
+    room.updatedAt = Date.now() + PLAYBACK_PREROLL_MS;
+    store.save(); publish(room);
+  });
   const library = dependencies.library || new MediaLibrary(config, store);
   const account = dependencies.account || new BilibiliAccount(config);
   const youtube = dependencies.youtubeAccount || new YoutubeAccount(config);
@@ -50,6 +57,17 @@ export function createApp(config, dependencies = {}) {
   const platformRelays = new Map(Object.entries(socialHosts).map(([provider, hosts]) => [provider, new MediaRelay(hosts, dependencies.requestMedia)]));
   const relayFor = media => platformRelays.get(media?.provider) || defaultRelay;
   const relayStreams = new Set();
+  function relayFull(req) {
+    if (relayStreams.size >= 256) return true;
+    const shared = req.room.id === PUBLIC;
+    let count = 0, own = 0;
+    for (const active of relayStreams) {
+      if (active.room !== req.room.id) continue;
+      if (++count >= (shared ? 160 : 24)) return true;
+      if (shared && active.session === req.session && ++own >= 8) return true;
+    }
+    return false;
+  }
   const relayCache = new RelayCache({ directory: path.join(config.dataDir, 'relay-cache'), settings: () => cachePolicies(store.data.settings?.relayCache) });
   const prefetch = new RelayPrefetch(() => relayStreams.size > 0);
   const prefetchEnabled = () => store.data.settings?.prefetch !== false;
@@ -57,6 +75,8 @@ export function createApp(config, dependencies = {}) {
   const prefetchMinutes = () => store.data.settings?.prefetchMinutes ?? 5;
   let bufferedMp4Streams = 0;
   async function forwardMedia(response, res, media, range) {
+    const prefix = preroll.prefix(media, response);
+    if (prefix) return pipeline(response, prefix, res);
     // Native players commonly use an open-ended GET. Read ahead on that same
     // connection instead of issuing a competing request for the same bytes.
     if (media.kind !== 'mp4' || (range && !/^bytes=\d+-$/.test(range)) || bufferedMp4Streams >= 4 ||
@@ -103,6 +123,34 @@ export function createApp(config, dependencies = {}) {
     res.cookie('watch_session', id, { httpOnly: true, sameSite: 'strict', secure: config.audience.startsWith('https:'), maxAge: SESSION_MS, path: '/' });
     res.json({ room: payload.room });
   });
+  const hasPrivate = session => Object.entries(session.grants).some(([key, grant]) => key !== PUBLIC && grant.expires > Date.now());
+  app.post('/api/public/join', sameOrigin, (req, res) => {
+    if (!cinema.settings.enabled) return res.status(404).json({ error: '公共放映室尚未开放，请从 Fiora 邀请进入私人影院' });
+    let id = cookieId(req);
+    let session = sessions.get(id);
+    if (session?.removedUntil > Date.now()) return res.status(403).json({ error: '已被移出公共放映室' });
+    if (session && !session.user.guest && !hasPrivate(session)) session = undefined;
+    if (!session || (session.user.guest && !(session.grants.public?.expires > Date.now()))) {
+      if (!cinema.settings.guests) return res.status(403).json({ error: '请先从 Fiora 邀请进入影院，再打开公共放映室' });
+      if (sessions.size >= 1800 || cinema.full({})) return res.status(503).json({ error: '公共放映室已满' });
+      throttle('public-join:' + req.socket.remoteAddress, 180);
+      const guest = randomId();
+      id = randomId();
+      session = { user: { id: 'guest-' + guest, name: '游客#' + guest.slice(0, 5), guest: true, admin: false }, grants: {} };
+      sessions.set(id, session);
+    }
+    if (!cinema.permitted(session.user)) return res.status(403).json({ error: '当前无法加入公共放映室' });
+    if (cinema.full(session.user)) return res.status(503).json({ error: '公共放映室已满' });
+    const expiry = session.user.guest ? Date.now() + SESSION_MS :
+      Math.max(...Object.entries(session.grants).filter(([key]) => key !== PUBLIC).map(([, grant]) => grant.expires));
+    if (!session.grants.public) {
+      session.grants.public = { get canControl() { return cinema.canControl(session.user); } };
+    }
+    session.grants.public.expires = expiry;
+    store.room(PUBLIC);
+    if (session.user.guest) res.cookie('watch_session', id, { httpOnly: true, sameSite: 'strict', secure: config.audience.startsWith('https:'), maxAge: SESSION_MS, path: '/' });
+    res.json({ room: PUBLIC });
+  });
   const authenticate = (req, res, next) => {
     const session = sessions.get(cookieId(req));
     if (!session || !Object.values(session.grants).some(grant => grant.expires > Date.now())) return res.status(401).json({ error: '影院登录已过期，请从 Fiora 重新进入' });
@@ -111,6 +159,32 @@ export function createApp(config, dependencies = {}) {
   app.use('/api', authenticate);
   app.use('/api', (req, res, next) => req.method === 'POST' ? sameOrigin(req, res, next) : next());
   const admin = (req, res, next) => req.session.user.admin ? next() : res.status(403).json({ error: '只有站点管理员可以使用此功能' });
+  function refreshPublic() {
+    const room = store.data.rooms[PUBLIC];
+    if (!room) return;
+    for (const session of sessions.values()) {
+      if (!session.grants.public || cinema.permitted(session.user)) continue;
+      session.grants.public.expires = 0;
+    }
+    for (const active of relayStreams) if (active.room === PUBLIC && active.grant.expires <= Date.now()) active.controller.abort();
+    for (const stream of streams) if (stream.room === room && stream.grant.expires <= Date.now()) {
+      stream.res.end('event: closed\ndata: {}\n\n');
+      streams.delete(stream);
+    }
+    if (!cinema.settings.enabled) pauseEmpty(room);
+    else publish(room);
+  }
+  app.get('/api/settings/cinema', admin, (_req, res) => res.json(cinema.settings));
+  app.post('/api/settings/cinema', admin, (req, res) => {
+    cinema.configure(req.body); refreshPublic(); res.json(cinema.settings);
+  });
+  app.post('/api/public/moderate', admin, (req, res) => {
+    cinema.moderate(req.body);
+    if (req.body.action === 'kick') {
+      for (const session of sessions.values()) if (session.user.id === req.body.id) session.removedUntil = Date.now() + SESSION_MS;
+    }
+    refreshPublic(); res.json({ ok: true });
+  });
   app.get('/api/settings/playback', admin, (_req, res) => res.json(playbackSettings()));
   app.get('/api/youtube/account', admin, (_req, res) => res.json(youtube.status()));
   app.post('/api/youtube/account', admin, async (req, res) => {
@@ -152,7 +226,8 @@ export function createApp(config, dependencies = {}) {
   });
   const roomAccess = (req, res, next) => {
     const roomId = req.headers['x-watch-room'] || req.query.room;
-    if (typeof roomId !== 'string' || !/^(?:[a-f0-9]{24}|[a-f0-9]{48})$/.test(roomId)) return res.status(400).json({ error: '房间编号无效' });
+    if (roomId !== PUBLIC && (typeof roomId !== 'string' || !/^(?:[a-f0-9]{24}|[a-f0-9]{48})$/.test(roomId))) return res.status(400).json({ error: '房间编号无效' });
+    if (roomId === PUBLIC && !cinema.permitted(req.session.user)) return res.status(403).json({ error: '当前无法加入公共放映室' });
     const grant = req.session.grants[roomId];
     if (!grant || grant.expires <= Date.now()) return res.status(403).json({ error: '没有此影院权限，请从对应聊天重新进入' });
     req.grant = grant; req.room = store.room(roomId); next();
@@ -189,12 +264,23 @@ export function createApp(config, dependencies = {}) {
   };
   const snapshot = (room, session, grant) => {
     const { youtubeDelivery, openedInvitations, playlist = [], ...state } = room;
+    if (room.id === PUBLIC) {
+      const media = publicMedia(room);
+      if (media && !grant.canControl) {
+        for (const key of Object.keys(media)) if (!['title', 'url', 'kind', 'provider', 'playbackMode', 'qualities', 'cover'].includes(key)) delete media[key];
+      }
+      return { id: PUBLIC, position: room.position, updatedAt: room.updatedAt, revision: room.revision, paused: room.paused,
+        mediaVersion: room.mediaVersion, ended: room.ended, media, priming: preroll.active(room),
+        serverTime: Date.now(), user: session.user, canControl: grant.canControl, fioraUrl: config.issuer,
+        cinema: cinema.info(session.user), playlist: playlist.map(({ id, title }) => ({ id, title })) };
+    }
     return { ...state, playlist: playlist.map(({ id, title }) => ({ id, title })), media: publicMedia(room), serverTime: Date.now(), user: session.user, canControl: grant.canControl, fioraUrl: config.issuer, viewers: roomViewers(room) };
   };
   const publish = room => {
     for (const stream of streams) if (stream.room.id === room.id) stream.res.write(`data: ${JSON.stringify(snapshot(room, stream.session, stream.grant))}\n\n`);
   };
-  app.get('/api/state', roomAccess, (req, res) => res.json(snapshot(req.room, req.session, req.grant)));
+  app.get('/api/state', roomAccess, (req, res) => res.json({ ...snapshot(req.room, req.session, req.grant), publicEnabled: cinema.settings.enabled }));
+  app.use('/api/catalog', (req, res, next) => req.session.user.guest ? res.status(403).json({ error: '请登录后搜索影片' }) : next());
   app.get('/api/catalog/search', roomAccess, async (req, res) => {
     throttle(`catalog:${req.session.user.id}`, 30);
     res.json(await catalog.search(req.query.q, req.query.page || 1));
@@ -295,7 +381,7 @@ export function createApp(config, dependencies = {}) {
       resource = relay.resource(req.room, req.query.resource);
     }
     if (!resource) return res.sendStatus(404);
-    if (relayStreams.size >= 256 || [...relayStreams].filter(active => active.room === req.room.id).length >= 24) return res.status(503).json({ error: '中继请求过多，请稍后重试' });
+    if (relayFull(req)) return res.status(503).json({ error: '中继请求过多，请稍后重试' });
     const controller = new AbortController();
     const selection = { id: req.room.id, mediaVersion: req.room.mediaVersion, media };
     const revision = req.room.revision;
@@ -385,7 +471,7 @@ export function createApp(config, dependencies = {}) {
     const index = Number(req.query.track); const media = req.room.media;
     const revision = req.room.revision;
     if (!media.bilibili.tracks[index]) return res.sendStatus(404);
-    if (relayStreams.size >= 256 || [...relayStreams].filter(active => active.room === req.room.id).length >= 24) return res.status(503).json({ error: '播放请求过多，请稍后重试' });
+    if (relayFull(req)) return res.status(503).json({ error: '播放请求过多，请稍后重试' });
     const controller = new AbortController();
     const active = { room: req.room.id, session: req.session, grant: req.grant, controller }; relayStreams.add(active);
     prefetch.interrupt();
@@ -426,6 +512,7 @@ export function createApp(config, dependencies = {}) {
   });
   app.get('/api/chat', roomAccess, async (req, res) => {
     throttle(`read:${req.session.user.id}`, 120);
+    if (req.room.id === PUBLIC) return res.json({ messages: cinema.messages });
     const revision = req.query.revision;
     const conditional = typeof revision === 'string' && /^(?:[a-f0-9]{64})?$/.test(revision);
     try { res.json(await chat(req.grant, { action: 'read', ...(conditional ? { revision } : {}) })); }
@@ -435,6 +522,10 @@ export function createApp(config, dependencies = {}) {
     }
   });
   app.post('/api/chat', roomAccess, async (req, res) => {
+    if (req.room.id === PUBLIC) {
+      throttle('public-chat:' + req.session.user.id, 30);
+      return res.json(cinema.send(req.session, req.body));
+    }
     throttle(`comment:${req.session.user.id}`, 30);
     if (typeof req.body?.content !== 'string' || req.body.content.length > 2048 || !req.body.content.trim() ||
         !/^[a-f0-9-]{36}$/.test(req.body.requestId)) throw new Error('评论或发送编号无效');
@@ -453,6 +544,7 @@ export function createApp(config, dependencies = {}) {
     store.save(); publish(room);
   }
   app.post('/api/buffering', roomAccess, (req, res) => {
+    if (req.room.id === PUBLIC) return res.json({ accepted: false });
     const { client, revision, mediaVersion, waiting, at } = req.body;
     const room = req.room;
     const stream = [...streams].find(s => s.room === room && s.session === req.session && s.client && s.client === client);
@@ -486,20 +578,44 @@ export function createApp(config, dependencies = {}) {
     }
     res.json({ accepted: true });
   });
+  let emptyTimer;
+  let closing = false;
+  function checkEmpty(room) {
+    if (closing || room.id !== PUBLIC || [...streams].some(s => s.room === room)) return;
+    clearTimeout(emptyTimer);
+    emptyTimer = setTimeout(() => pauseEmpty(room), 10000);
+    emptyTimer.unref();
+  }
+  function pauseEmpty(room) {
+    if (room.id !== PUBLIC || [...streams].some(s => s.room === room)) return;
+    prefetch.cancel(room);
+    if (room.paused || !room.media) return;
+    preroll.cancel();
+    control(room, { action: 'pause', revision: room.revision });
+    store.save();
+  }
   app.get('/api/events', roomAccess, (req, res) => {
+    const shared = req.room.id === PUBLIC;
+    if (shared && (cinema.full(req.session.user) || [...streams].filter(s => s.room === req.room && s.session === req.session).length >= 3)) {
+      return res.status(503).json({ error: '观众或同时打开的页面已达上限' });
+    }
     if (streams.size >= 100) throw new Error('影院连接数量已达上限');
     res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' }); res.flushHeaders();
-    const beforeCount = roomViewers(req.room).length;
+    const beforeCount = shared ? 0 : roomViewers(req.room).length;
     const client = typeof req.query.client === 'string' && /^[a-f0-9-]{36}$/.test(req.query.client) ? req.query.client : undefined;
     const stream = { res, client, room: req.room, session: req.session, grant: req.grant }; streams.add(stream);
     res.write(`data: ${JSON.stringify(snapshot(req.room, req.session, req.grant))}\n\n`);
-    if (roomViewers(req.room).length !== beforeCount) {
+    if (shared) {
+      clearTimeout(emptyTimer);
+      cinema.connect(stream);
+    } else if (roomViewers(req.room).length !== beforeCount) {
       for (const other of streams) if (other !== stream && other.room.id === req.room.id) other.res.write(`data: ${JSON.stringify(snapshot(req.room, other.session, other.grant))}\n\n`);
     }
     req.on('close', () => {
-      const prevCount = roomViewers(req.room).length;
+      const prevCount = shared ? 0 : roomViewers(req.room).length;
       clearTimeout(stream.holdTimer);
       streams.delete(stream);
+      if (shared) return checkEmpty(req.room);
       reconcileBuffering(req.room);
       if (![...streams].some(other => other.room === req.room)) prefetch.cancel(req.room);
       else if (roomViewers(req.room).length !== prevCount) publish(req.room);
@@ -508,7 +624,12 @@ export function createApp(config, dependencies = {}) {
   app.post('/api/control', roomAccess, async (req, res) => {
     if (!req.grant.canControl) return res.status(403).json({ error: '此影院授权仅可观看，请从 Fiora 重新进入' });
     throttle(req.session.user.id, 120);
-    control(req.room, req.body); req.room.buffering = false; prefetch.cancel(req.room); store.save(); publish(req.room);
+    control(req.room, req.body);
+    if (req.room.id === PUBLIC && preroll.active(req.room)) {
+      preroll.cancel(); req.room.updatedAt = Date.now();
+    }
+    req.room.buffering = false; prefetch.cancel(req.room); store.save(); publish(req.room);
+    checkEmpty(req.room);
     if (req.body.action === 'ended' && req.room.playlist?.length) {
       return res.json(await playQueued(req, req.room.playlist[0], req.room.revision));
     }
@@ -523,6 +644,7 @@ export function createApp(config, dependencies = {}) {
       if (typeof url !== 'string' || !url.trim() || url.length > 4096) throw new Error('视频地址格式错误');
       const source = url.trim();
       const checkQueue = () => {
+        if (!req.grant.canControl) throw new Error('播放权限已变更');
         if (req.grant.expires <= Date.now()) throw new Error('影院授权已过期');
         if (room.playlist?.some(item => item.source === source)) return false;
         if (room.playlist?.length >= 100) throw new Error('播放队列已满（最多 100 部）');
@@ -550,6 +672,7 @@ export function createApp(config, dependencies = {}) {
       if (room.openedInvitations?.includes(invitationKey)) return res.json({ ok: true, skipped: true });
     }
     const verifySelection = () => {
+      if (!req.grant.canControl) throw new Error('播放权限已变更');
       if (req.grant.expires <= Date.now() || revision !== room.revision) throw new Error('房间状态已改变，请刷新后重新选择');
     };
     verifySelection();
@@ -577,6 +700,7 @@ export function createApp(config, dependencies = {}) {
   async function playQueued(req, item, revision) {
     const room = req.room;
     const verify = () => {
+      if (!req.grant.canControl) throw new Error('播放权限已变更');
       if (room.revision !== revision || !room.playlist.includes(item) || req.grant.expires <= Date.now()) {
         throw new Error('房间状态已改变，请重新选择');
       }
@@ -594,8 +718,17 @@ export function createApp(config, dependencies = {}) {
     prefetch.cancel(req.room);
     for (const active of relayStreams) if (active.room === req.room.id) active.controller.abort();
     const nextRevision = room.revision + 1;
+    if (room.id === PUBLIC) preroll.cancel();
     Object.assign(room, { media, buffering: false, mediaVersion: nextRevision, paused: !media, ended: false, position: 0,
       updatedAt: Date.now() + (media ? PLAYBACK_PREROLL_MS : 0), revision: nextRevision });
+    if (room.id === PUBLIC) {
+      if (media && cacheProvider(media)) {
+        room.updatedAt += 8000;
+        preroll.begin(room);
+      }
+      store.save(); publish(room); checkEmpty(room);
+      return { ok: true };
+    }
     store.save(); publish(req.room);
     // Serialize cover/title changes so a slow earlier choice cannot overwrite a newer card.
     const selected = media;
@@ -611,6 +744,7 @@ export function createApp(config, dependencies = {}) {
     finally { if (invitationUpdates.get(req.room.id) === update) invitationUpdates.delete(req.room.id); }
     return { ok: true, ...(warning ? { warning } : {}) };
   }
+  app.use('/api/library', (req, res, next) => req.session.user.guest ? res.status(403).json({ error: '访客无法浏览媒体库' }) : next());
   registerLibraryRoutes(app, { library, requireAdmin: admin });
   app.get('/api/downloads', admin, (_req, res) => res.json({ jobs: library.jobs?.() || store.data.jobs, usedBytes: library.usedBytes(), quota: config.cacheBytes }));
   app.post('/api/downloads', admin, (req, res) => { throttle(`download:${req.session.user.id}`, 10); res.json(library.enqueue(req.body.url, req.session.user.id)); });
@@ -619,6 +753,8 @@ export function createApp(config, dependencies = {}) {
   app.post('/api/logout', (req, res) => {
     account.cancel(cookieId(req));
     const session = req.session; sessions.delete(cookieId(req));
+    if (session.user.guest) cinema.forget(session.user.id);
+    for (const grant of Object.values(session.grants)) grant.expires = 0;
     prefetch.interrupt();
     for (const active of relayStreams) if (active.session === session) active.controller.abort();
     const affectedRooms = new Set();
@@ -629,6 +765,19 @@ export function createApp(config, dependencies = {}) {
   app.use('/media', authenticate, (req, res) => {
     try {
       const relative = decodeURIComponent(req.path);
+      if (req.session.user.guest) {
+        const current = store.data.rooms[PUBLIC]?.media?.url;
+        const selected = current?.startsWith('/media/') ? decodeURIComponent(current.slice(6)) : '';
+        const segment = /^\/download\/[a-f0-9-]{36}\/\d+\.ts$/.test(relative) &&
+          selected === relative.replace(/\d+\.ts$/, 'index.m3u8');
+        if (!cinema.permitted(req.session.user) || !selected || (relative !== selected && !segment)) return res.sendStatus(403);
+        req.room = store.data.rooms[PUBLIC];
+        if (relayFull(req)) return res.sendStatus(503);
+        const active = { room: PUBLIC, session: req.session, grant: req.session.grants.public, controller: new AbortController() };
+        active.controller.signal.addEventListener('abort', () => res.destroy(), { once: true });
+        relayStreams.add(active);
+        res.once('close', () => { relayStreams.delete(active); prefetch.wake(); });
+      }
       let file;
       if (relative.startsWith('/local/') && /\.(mp4|webm)$/i.test(relative)) file = safeFile(config.libraryDir, relative.slice(7));
       else if (/^\/download\/[a-f0-9-]{36}\/(?:index\.m3u8|video\.mp4|\d+\.ts)$/.test(relative)) file = safeFile(library.root, relative.slice(10));
@@ -649,13 +798,25 @@ export function createApp(config, dependencies = {}) {
     for (const active of relayStreams) if (active.grant.expires <= now) active.controller.abort();
     for (const stream of streams) {
       if (stream.grant.expires <= now) { stream.res.end(); streams.delete(stream); }
-      else stream.res.write(`data: ${JSON.stringify(snapshot(stream.room, stream.session, stream.grant))}\n\n`);
+      else if (stream.room.id === PUBLIC) {
+        if (stream.res.writableLength > 512 * 1024) stream.res.destroy();
+        else stream.res.write('event: clock\ndata: ' + Date.now() + '\n\n');
+      } else stream.res.write(`data: ${JSON.stringify(snapshot(stream.room, stream.session, stream.grant))}\n\n`);
     }
-    for (const [id, session] of sessions) if (!Object.values(session.grants).some(grant => grant.expires > now)) { account.cancel(id); sessions.delete(id); }
+    for (const [id, session] of sessions) if (!(session.removedUntil > now) && !Object.values(session.grants).some(grant => grant.expires > now)) {
+      account.cancel(id); sessions.delete(id);
+      if (session.user.guest) cinema.forget(session.user.id);
+    }
     for (const [key, value] of limits) if (value.since < now - 60000) limits.delete(key);
   }, 5000);
   timer.unref();
-  return { app, store, library, close: () => { clearInterval(timer); prefetch.close(); library.abort?.abort(); for (const stream of streams) stream.res.end(); for (const active of relayStreams) active.controller.abort(); return relayCache.close(); } };
+  return { app, store, library, close: () => {
+    closing = true;
+    clearInterval(timer); clearTimeout(emptyTimer); preroll.cancel(); prefetch.close(); library.abort?.abort();
+    for (const stream of streams) stream.res.end();
+    for (const active of relayStreams) active.controller.abort();
+    return relayCache.close();
+  } };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

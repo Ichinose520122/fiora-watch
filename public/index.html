@@ -34,6 +34,7 @@
       </button>
       <button id="toggle-source" class="quiet nav-pill" type="button" hidden>换片</button>
       <span id="identity" class="identity"></span>
+      <a id="public-link" class="quiet nav-pill" href="/" target="_blank" rel="noopener" hidden>公共影院</a>
       <a id="manage" class="quiet nav-pill" href="/" target="_blank" rel="noopener" hidden>媒体库</a>
       <button id="logout" class="quiet" type="button" hidden>退出</button>
     </div>
@@ -184,8 +185,9 @@
       <aside id="chat-panel" class="chat-card" aria-label="聊天">
         <div class="chat-heading">
           <div class="chat-heading-title">
-            <h2>聊天</h2>
+            <h2 id="chat-title">聊天</h2>
             <span id="chat-status" class="chat-status-text"></span>
+            <button id="audience-button" class="quiet" type="button" hidden>观众</button>
           </div>
           <button id="collapse-chat" class="icon-button chat-collapse-btn" type="button" aria-label="收起聊天" title="收起聊天">
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -216,5 +218,10 @@
       </aside>
     </div>
   </main>
+  <dialog id="audience">
+    <form method="dialog"><strong>在线观众</strong><button class="quiet">关闭</button></form>
+    <div id="audience-list"></div>
+    <p id="moderation-status" role="status"></p>
+  </dialog>
 </body>
 </html>

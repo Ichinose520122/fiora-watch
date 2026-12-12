@@ -94,7 +94,10 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
     const canSelect = state?.canControl && !selecting;
     const downloading = Boolean(isDownloading?.());
     $('current-title').textContent = state?.media?.title || '未选择';
-    $('play-link').disabled = $('load').disabled = !canSelect;
+    const canSuggest = state?.cinema && !state.user.guest && !state.canControl;
+    $('play-link').disabled = !canSelect;
+    $('load').disabled = canSuggest ? selecting : !canSelect;
+    $('load').textContent = canSuggest ? '发到聊天点片' : '加入队列';
     const playlist = state?.playlist || [];
     $('play-queue').hidden = !playlist.length;
     const list = $('queue-items');
@@ -122,7 +125,8 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
     }
     $('clear').disabled = !canSelect || !state.media;
     $('inspect').disabled = catalogLoading;
-    $('play-episode').disabled = !canSelect || catalogLoading || !catalog?.episodes?.[selectedIndex];
+    $('play-episode').disabled = (canSuggest ? selecting : !canSelect) || catalogLoading || !catalog?.episodes?.[selectedIndex];
+    if (state?.cinema) $('play-episode').textContent = canSuggest ? '向主持点片' : '播放本集';
     $('download-episode').hidden = $('download-batch').hidden = $('batch-controls').hidden = !canDownload();
     $('download-episode').disabled = downloading || catalogLoading || !catalog?.episodes?.[selectedIndex];
     $('download-batch').disabled = downloading || catalogLoading || !selectedDownloads.size || selectedDownloads.size > 100;
@@ -219,7 +223,8 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
   }
 
   async function load(media, { updateCatalog = false } = {}) {
-    if (selecting || !getState()?.canControl) return;
+    const state = getState();
+    if (selecting || (!state?.canControl && !(state?.cinema && !state.user.guest && media.mode === 'enqueue'))) return;
     selecting = true;
     refresh();
     report(media.mode === 'clear' ? '正在清空…' : '正在读取影片…');
@@ -303,7 +308,7 @@ export function createDiscovery({ api, getState, select, download, downloadBatch
   $('clear').onclick = () => run(() => load({ mode: 'clear' }));
   $('play-episode').onclick = () => {
     const episode = catalog?.episodes?.[selectedIndex];
-    if (episode) run(() => load({ mode: 'online', url: episode.url }));
+    if (episode) run(() => load({ mode: getState()?.cinema && !getState().canControl ? 'enqueue' : 'online', url: episode.url }));
   };
   $('catalog-group').onchange = () => {
     currentGroup = $('catalog-group').value;

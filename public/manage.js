@@ -1,7 +1,7 @@
 import { createDiscovery } from './discovery.js';
 
 const $ = id => document.getElementById(id);
-const room = /^\/room\/([a-f0-9]+)\/manage$/.exec(location.pathname)?.[1];
+const room = /^\/room\/(public|[a-f0-9]+)\/manage$/.exec(location.pathname)?.[1];
 let state; let activeTab = 'online'; let busy = false; let noticeTimer; let downloading = false;
 let libraryItems = []; const selectedLibrary = new Set(); let libraryBusy = false;
 const bytes = value => { const number = Math.max(0, Number(value) || 0); const unit = number >= 1024 ** 3 ? 'GB' : number >= 1024 ** 2 ? 'MB' : number >= 1024 ? 'KB' : 'B'; return `${(number / ({ GB: 1024 ** 3, MB: 1024 ** 2, KB: 1024, B: 1 })[unit]).toFixed(unit === 'B' ? 0 : 1)} ${unit}`; };
@@ -308,6 +308,21 @@ $('bilibili-refresh').onclick = () => attempt(() => loadAccount(true));
 $('bilibili-login').onclick = $('bilibili-retry').onclick = () => attempt(loginAccount);
 $('bilibili-logout').onclick = () => attempt(logoutAccount);
 let settingsBusy = false;
+const cinemaForm = $('cinema-form');
+async function cinemaSettings(save = false) {
+  if (!cinemaForm?.elements || !state?.user.admin) return;
+  $('save-cinema').disabled = true;
+  const fields = Array.from(cinemaForm.elements).filter(field => field.name);
+  const body = Object.fromEntries(fields.map(field => [field.name, field.type === 'checkbox' ? field.checked :
+    field.type === 'number' ? field.valueAsNumber : field.value]));
+  try {
+    const settings = await api('/api/settings/cinema', save ? body : undefined);
+    for (const field of fields) field[field.type === 'checkbox' ? 'checked' : 'value'] = settings[field.name];
+    $('open-cinema').hidden = !settings.enabled;
+    $('cinema-status').textContent = save ? '公共影院设置已保存' : '';
+  } finally { $('save-cinema').disabled = false; }
+}
+if (cinemaForm) cinemaForm.onsubmit = event => { event.preventDefault(); attempt(() => cinemaSettings(true)); };
 const cacheProviders = ['bilibili', 'girigiri', 'online'];
 let youtubeBusy = false;
 function youtubeHeaderCookies(header) {
@@ -385,11 +400,11 @@ document.querySelectorAll('[data-tab]').forEach(tab => { tab.onclick = () => {
   if (activeTab === 'local') attempt(library);
   if (activeTab === 'download') attempt(downloads);
   if (activeTab === 'bilibili') { attempt(() => loadAccount()); queueQrPoll(); }
-  if (activeTab === 'settings') { attempt(() => playbackSettings()); attempt(() => youtubeAccount()); }
+  if (activeTab === 'settings') { attempt(() => cinemaSettings()); attempt(() => playbackSettings()); attempt(() => youtubeAccount()); }
 }; });
 setInterval(() => { if (!document.hidden && state?.user.admin && activeTab === 'download') attempt(downloads); }, 2000);
 attempt(async () => {
-  if (!room) return; $('home').href = $('back').href = `/room/${room}`;
+  if (!room) return; $('home').href = $('back').href = room === 'public' ? '/' : `/room/${room}`;
   const seed = new URLSearchParams(location.hash.slice(1)).get('source'); history.replaceState(null, '', location.pathname); if (seed) sessionStorage.setItem(`watch-source:${room}`, seed);
   discovery.setSource(seed || sessionStorage.getItem(`watch-source:${room}`) || '');
   await refreshState();

@@ -4655,3 +4655,18 @@ body.cinema-page .fiora-link-btn svg {
   width: 15px;
   height: 15px;
 }
+
+#cinema-form { display: grid; gap: 12px; margin-bottom: 28px; }
+#cinema-form label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#cinema-form input:not([type=checkbox]) { flex: 1 1 9rem; min-width: 0; }
+#cinema-form input[type=number] { max-width: 7rem; }
+#cinema-form a, #audience-button { color: #a6c9f8; }
+#chat-title { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cinema-announcement { color: #c5d9f3; background: #8ab4e814; border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; overflow-wrap: anywhere; }
+#audience { width: min(460px, 94vw); padding: 18px; border: 1px solid #ffffff24; border-radius: 16px; background: #191b23; color: #eee; }
+#audience::backdrop { background: #05060bbb; }
+#audience form, #audience-list > div { display: flex; gap: 6px; align-items: center; justify-content: space-between; padding: 8px 0; }
+#audience-list { max-height: 55vh; overflow-y: auto; }
+#audience-list > div { border-top: 1px solid #ffffff15; font-size: 13px; }
+#audience-list span { flex: 1; overflow-wrap: anywhere; }
+#audience button, #audience-button { font-size: 12px; padding: 6px 8px; min-height: 0; }

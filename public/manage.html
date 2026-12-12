@@ -83,6 +83,24 @@
             <h2>播放设置</h2>
           </div>
           <section id="playback-settings" aria-label="播放方式">
+            <form id="cinema-form" class="form-block">
+              <h3>公共放映室</h3>
+              <p class="field-note">开启后，访问影院首页即可加入。公共聊天独立于 Fiora 群聊，观众缓冲时不暂停全场。</p>
+              <label><input type="checkbox" name="enabled"> 开放公共放映室</label>
+              <label>房间名称<input name="name" maxlength="40" required></label>
+              <label>公告<input name="announcement" maxlength="200" placeholder="选填，显示在公共聊天室"></label>
+              <label><input type="checkbox" name="guests"> 允许游客观看</label>
+              <label><input type="checkbox" name="guestChat"> 允许游客聊天和发送弹幕</label>
+              <label><input type="checkbox" name="memberControl"> 允许所有 Fiora 成员选片和控制播放</label>
+              <label>游客发言间隔（秒）<input name="slowSeconds" type="number" min="0" max="60" required></label>
+              <label>允许播放时差（秒）<input name="driftSeconds" type="number" min="2" max="30" required></label>
+              <label>观众上限（人）<input name="capacity" type="number" min="1" max="80" required></label>
+              <div class="input-row">
+                <button class="primary" disabled id="save-cinema">保存公共影院设置</button>
+                <a href="/" target="_blank" rel="noopener" id="open-cinema" hidden>进入公共放映室 ↗</a>
+              </div>
+              <p id="cinema-status" role="status"></p>
+            </form>
             <form id="youtube-account-form" class="form-block">
               <h3>YouTube 账号</h3>
               <p id="youtube-status" role="status">读取中…</p>
@@ -100,7 +118,7 @@
             <form id="playback-settings-form">
               <p class="field-note">在线视频通过影院服务器中继。</p>
               <label><input type="checkbox" id="relay-prefetch" checked> 服务器提前预取</label>
-              <label for="buffer-wait-seconds">单个观众缓冲等待上限（秒）</label>
+              <label for="buffer-wait-seconds">私人放映室单个观众缓冲等待上限（秒）</label>
               <input id="buffer-wait-seconds" type="number" min="15" max="30" step="1" value="20" required>
               <label for="prefetch-minutes">预取时长</label>
               <select id="prefetch-minutes"><option value="2">2 分钟</option><option value="3">3 分钟</option><option value="4">4 分钟</option><option value="5" selected>5 分钟</option></select>

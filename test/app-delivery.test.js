@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }) {
+function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }, globals = {}) {
   const elements = new Map(); const beginnings = []; const failures = []; const engines = [];
   let now = 0;
   const element = id => {
@@ -31,7 +31,8 @@ function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }) {
     setInterval() {}, ...timers,
     mountAtomPlayer: () => ({ video, active: true, atom: {}, setFullscreen() {}, reset() {}, update() {} }),
     createDanmaku: () => ({ clear() {}, ingest() {} }), loadMediaEngine: async () => {},
-    createDiscovery: () => ({ refresh() {} }),
+    createDiscovery: () => ({ refresh() {}, setSource() {} }),
+    ...globals,
     createPlayer: () => ({ toggleFullscreen() {}, begin: (media, version, options) => beginnings.push({ media, version, ...options }), attachHls() {}, fail: text => failures.push(text) }),
   });
   // Stub imported adapters, then execute the complete application including its
@@ -51,6 +52,34 @@ function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }) {
   return { element, hasElement: id => elements.has(id), beginnings, failures, engines, select, sourceUrl, errorCallback,
     advance(ms) { now += ms; } };
 }
+
+test('opening the root joins the public cinema without a ticket or private chat polling', async () => {
+  const requests = [];
+  const handlers = new Map();
+  const state = { id: 'public', revision: 0, position: 0, paused: true, updatedAt: 0, serverTime: 0,
+    user: { id: 'guest-1', name: 'Guest', guest: true }, canControl: false,
+    cinema: { name: 'Open cinema', announcement: 'Today', canChat: true, driftSeconds: 8 } };
+  const f = fixture('mp4', undefined, {
+    location: { pathname: '/', hash: '' }, crypto, AbortSignal, sessionStorage: { getItem() {} },
+    fetch: async (url, options) => {
+      requests.push([url, options.headers['X-Watch-Room']]);
+      return { ok: true, json: async () => url === '/api/public/join' ? { room: 'public' } : state };
+    },
+    EventSource: class {
+      constructor(url) { requests.push(url.split('&')[0]); }
+      addEventListener(name, handler) { handlers.set(name, handler); }
+    },
+  });
+  await flush();
+  assert.deepEqual(requests, [['/api/public/join', ''], ['/api/state', 'public'], '/api/events?room=public']);
+  assert.equal(f.element('identity').textContent, 'Guest');
+  assert.equal(f.element('manage').hidden, true);
+  assert.equal(f.element('online-panel').hidden, true);
+  assert.equal(f.element('comment').disabled, false);
+  handlers.get('history')({ data: '[]' });
+  handlers.get('audience')({ data: JSON.stringify([state.user]) });
+  assert.equal(f.element('audience-button').textContent, '1 人在线');
+});
 
 test('selection preloads immediately and starts at the shared three-second deadline', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

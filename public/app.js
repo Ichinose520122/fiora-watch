@@ -6,6 +6,8 @@ import { loadMediaEngine } from './media-engine.js';
 import { createDiscovery } from './discovery.js';
 const $ = id => document.getElementById(id);
 let room = /^\/room\/([a-f0-9]+)$/.exec(location.pathname)?.[1];
+let audience = [];
+let publicMessages = [];
 let state; let receivedAt = 0; let currentMedia = ''; let mediaVersion = -1; let hls; let dash; let enabled = true; let events; let applying = false; let controlBusy = false; let episodeBusy = false; let episodeSignature = '';
 let chatBusy = false; let sending = false; let lastMessages = ''; let pendingSend; let scrollAfterSend = false; let noticeTimer;
 let sourceGeneration = 0; let fallbackUsed = false; let activeSource = ''; let playAttempt = 0; let locallySeeking = false;
@@ -15,7 +17,7 @@ let pendingSeek = false; let queuedPlayback; let inflightPlayback; let drainingP
 let prerollTimer;
 let bufferClient, bufferRequest = false, bufferedRevision, waitSince, nextReport = 0, mediaFailed = false;
 async function reportBuffering() {
-  if (!bufferClient || events?.readyState !== 1 || !state?.media || bufferRequest) return;
+  if (room === 'public' || !bufferClient || events?.readyState !== 1 || !state?.media || bufferRequest) return;
   const revision = state.revision;
   const now = performance.now();
   const waiting = enabled && !document.hidden && !state.paused && !mediaFailed && !video.error &&
@@ -55,7 +57,7 @@ async function api(url, body) {
   const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(timeout), headers: { 'Content-Type': 'application/json', 'X-Watch-Request': '1', 'X-Watch-Room': room || '' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) { video.pause(); enabled = false; }
+    if (response.status === 401 || (response.status === 403 && room !== 'public')) { video.pause(); enabled = false; }
     throw Object.assign(new Error(result.error || '请求失败'), { status: response.status });
   }
   return result;
@@ -89,7 +91,8 @@ function synchronize({ forceSeek = false } = {}) {
   const drift = Math.abs(video.currentTime - goal);
   // A stalled decoder needs time to fill its buffer. Repeated clock corrections discard that work.
   const canCorrect = state.paused || state.buffering || (!video.paused && video.played?.length > 0 && !video.seeking && video.readyState >= 3);
-  if (pendingSeek || (!applying && canCorrect && drift > 1.2)) {
+  const tolerance = state.cinema && !state.paused ? state.cinema.driftSeconds : 1.2;
+  if (pendingSeek || (!applying && canCorrect && drift > tolerance)) {
     if (drift > 0.05) video.currentTime = goal;
     pendingSeek = false;
   }
@@ -235,12 +238,28 @@ function receive(next) {
   if (!next.canControl && locallySeeking) {
     clearTimeout(seekTimer); seekSequence += 1; seekDragging = false; locallySeeking = false;
   }
-  $('identity').textContent = next.user.name; $('logout').hidden = $('manage').hidden = false;
-  const connText = !next.media ? '等待选片' : next.paused ? '已暂停' : next.buffering ? '等待观众缓冲' : startDelay() > 0 ? '预缓冲中' : '同步播放中';
+  $('identity').textContent = next.user.name;
+  $('logout').hidden = !!next.user.guest;
+  $('manage').hidden = !!next.cinema && !next.user.admin;
+  if (next.publicEnabled !== undefined && $('public-link')) $('public-link').hidden = !!next.cinema || !next.publicEnabled;
+  if (next.cinema) {
+    document.title = next.cinema.name + ' · Fiora Watch';
+    $('chat-title').textContent = next.cinema.name;
+    $('chat-title').title = next.cinema.name;
+    $('audience-button').hidden = false;
+    $('comment').disabled = !next.cinema.canChat;
+    $('comment').placeholder = next.cinema.canChat ? '发送公共消息' : '当前仅可观看';
+    $('send-comment').disabled = sending || !next.cinema.canChat;
+    $('online-panel').hidden = !!next.user.guest;
+    next.viewers = audience;
+    if (($('cinema-announcement')?.textContent || '') !== next.cinema.announcement) renderMessages(publicMessages, true);
+  }
+  const connText = !next.media ? '等待选片' : next.paused ? '已暂停' : next.priming ? '服务器预缓冲中' : next.buffering ? '等待观众缓冲' : startDelay() > 0 ? '预缓冲中' : '同步播放中';
   $('connection').textContent = connText;
   if ($('connection').dataset) $('connection').dataset.state = !next.media ? 'idle' : next.paused ? 'paused' : startDelay() > 0 ? 'preroll' : 'playing';
   $('choose-source').hidden = !next.canControl;
-  $('toggle-source').hidden = !next.canControl;
+  $('toggle-source').hidden = !next.canControl && (!next.cinema || next.user.guest);
+  if (next.cinema) $('toggle-source').textContent = next.canControl ? '换片' : '点片';
   $('empty-hint').textContent = next.canControl ? '搜片名，或者直接贴视频链接。' : '等房主选片';
   $('movie-meta').hidden = !next.media;
   const movieTitle = next.media?.title || '尚未选择影片';
@@ -296,7 +315,7 @@ function queuePlayback(command) {
   if (!state?.media || episodeBusy) return;
   if (!state.canControl) {
     if (!state.paused && (video.paused || !enabled)) void unlock();
-    else notice('当前房间由群主或管理员控制播放');
+    else notice('当前房间由房主或管理员控制播放');
     return;
   }
   const finished = Boolean(state.ended || video.ended);
@@ -452,6 +471,10 @@ function renderEpisodes() {
   });
 }
 async function selectMedia(media) {
+  if (state?.cinema && !state.canControl && !state.user.guest && media.mode === 'enqueue') {
+    await api('/api/chat', { content: '想看：' + media.url, requestId: crypto.randomUUID() });
+    return { warning: '已将点片请求发送到公共聊天' };
+  }
   if (media.mode === 'enqueue' && state?.canControl) {
     const result = await api('/api/media', media);
     receive(await api('/api/state'));
@@ -501,22 +524,38 @@ video.addEventListener('ended', () => {
   attempt(() => action('ended', extra));
 });
 const decodeText = value => String(value || '').replace(/&(?:lt|gt|amp|quot|#39);/g, entity => ({ '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'" })[entity]);
-function renderMessages(messages) {
-  const signature = JSON.stringify(messages); if (signature === lastMessages && !scrollAfterSend) return;
+function renderMessages(messages, force = false, append = false) {
+  const signature = state?.cinema ? messages.at(-1)?.id : JSON.stringify(messages);
+  if (!force && signature === lastMessages && !scrollAfterSend) return;
   const list = $('messages'); const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
-  const oldScroll = list.scrollTop; lastMessages = signature; list.replaceChildren();
+  const oldScroll = list.scrollTop; lastMessages = signature;
+  if (append && list.querySelector('.chat-message')) {
+    const count = list.querySelectorAll('.chat-message');
+    if (count.length >= 200) count[0].remove();
+  } else {
+    append = false;
+    list.replaceChildren();
+    if (state?.cinema?.announcement) {
+      const note = document.createElement('p');
+      note.id = 'cinema-announcement'; note.textContent = state.cinema.announcement; list.append(note);
+    }
+  }
   if (!messages.length) { const empty = document.createElement('div'); empty.className = 'chat-empty'; empty.textContent = '还没有消息'; list.append(empty); }
   let prevId = ''; let prevTime = 0;
-  for (const message of messages) {
+  if (append && messages.length > 1) {
+    prevId = messages.at(-2).user.id; prevTime = new Date(messages.at(-2).createdAt).getTime();
+  }
+  for (const message of append ? messages.slice(-1) : messages) {
     const msgTime = new Date(message.createdAt).getTime() || 0;
     const grouped = prevId === message.user.id && Math.abs(msgTime - prevTime) < 180000;
     prevId = message.user.id; prevTime = msgTime;
     const row = document.createElement('div'); row.className = `chat-message${message.user.id === state.user.id ? ' self' : ''}${message.deleted ? ' deleted' : ''}${grouped ? ' grouped' : ''}`;
     const avatar = document.createElement('div'); avatar.className = 'avatar'; avatar.textContent = Array.from(message.user.name)[0] || '·';
     const main = document.createElement('div'); main.className = 'message-main';
-    const byline = document.createElement('div'); byline.className = 'message-byline'; byline.textContent = message.user.name;
+    const byline = document.createElement('div'); byline.className = 'message-byline';
+    byline.textContent = message.user.name + (message.user.admin ? ' · 管理员' : '');
     const stamp = document.createElement('time'); stamp.textContent = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); byline.append(stamp);
-    const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.textContent = message.deleted ? '消息已撤回' : decodeText(message.content);
+    const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.textContent = message.deleted ? '消息已撤回' : state?.cinema ? message.content : decodeText(message.content);
     main.append(byline, bubble); row.append(avatar, main); list.append(row);
   }
   list.scrollTop = nearBottom || scrollAfterSend ? list.scrollHeight : oldScroll; scrollAfterSend = false;
@@ -548,6 +587,65 @@ function trackUnread(messages) {
     updateUnreadUi();
   }
 }
+function showAudience() {
+  const list = $('audience-list');
+  list.replaceChildren();
+  for (const person of audience) {
+    const row = document.createElement('div');
+    const label = document.createElement('span');
+    label.textContent = person.name + (person.admin ? ' · 管理员' : person.host ? ' · 主持' : '') + (person.muted ? ' · 已禁言' : '');
+    row.append(label);
+    function button(title, action) {
+      const node = document.createElement('button');
+      node.className = 'quiet'; node.textContent = title;
+      node.onclick = async () => {
+        if (action === 'kick' && !confirm('将该观众移出公共放映室？')) return;
+        try {
+          await api('/api/public/moderate', { id: person.id, action });
+          $('moderation-status').textContent = '';
+        } catch (error) { $('moderation-status').textContent = error.message; }
+      };
+      row.append(node);
+    }
+    if (state.user.admin && !person.admin) {
+      if (!person.guest && !state.cinema.memberControl) button(person.host ? '收回主持' : '设为主持', person.host ? 'revoke' : 'host');
+      button(person.muted ? '解除禁言' : '禁言', person.muted ? 'unmute' : 'mute');
+      button('移出', 'kick');
+    }
+    list.append(row);
+  }
+}
+function bindCinema(stream) {
+  $('audience-button').onclick = () => { showAudience(); $('audience').showModal(); };
+  stream.addEventListener('audience', event => {
+    audience = JSON.parse(event.data);
+    $('audience-button').textContent = audience.length + ' 人在线';
+    renderViewers({ ...state, viewers: audience });
+    if ($('audience').open) showAudience();
+  });
+  stream.addEventListener('history', event => {
+    publicMessages = JSON.parse(event.data);
+    danmaku.ingest(publicMessages, state.user.id);
+    trackUnread(publicMessages);
+    renderMessages(publicMessages, true);
+  });
+  stream.addEventListener('comment', event => {
+    const message = JSON.parse(event.data);
+    publicMessages.push(message);
+    if (publicMessages.length > 200) publicMessages.shift();
+    danmaku.ingest([message], state.user.id);
+    trackUnread([message]);
+    if (message.user.id === state.user.id) scrollAfterSend = true;
+    renderMessages(publicMessages, false, true);
+  });
+  stream.addEventListener('clock', event => {
+    const now = Number(event.data);
+    if (now >= state.serverTime) { state.serverTime = now; receivedAt = performance.now(); }
+  });
+  stream.addEventListener('closed', () => {
+    stream.close(); enabled = false; video.pause(); location.replace('/');
+  });
+}
 let chatTimer;
 let chatRevision = '';
 let lastFullChat = 0;
@@ -557,7 +655,7 @@ function scheduleChat() {
   chatTimer = setTimeout(refreshChat, Math.max(document.hidden ? 15000 : 2000, chatRetryMs));
 }
 async function refreshChat() {
-  if (!state || chatBusy) return;
+  if (!state || state.cinema || chatBusy) return;
   clearTimeout(chatTimer);
   chatBusy = true;
   try {
@@ -592,7 +690,8 @@ $('comment-form').onsubmit = async event => {
   try {
     await api('/api/chat', { content: text, requestId: pendingSend.id });
     pendingSend = null; if ($('comment').value.trim() === text) { $('comment').value = ''; autoSizeComment(); }
-    scrollAfterSend = true; await refreshChat();
+    if (!state.cinema) { scrollAfterSend = true; await refreshChat(); }
+    else { $('chat-error').hidden = true; $('messages').scrollTop = $('messages').scrollHeight; }
   } catch (error) { $('chat-error').textContent = error.message; $('chat-error').hidden = false; }
   finally { sending = false; $('send-comment').disabled = $('comment').disabled; }
 };
@@ -622,7 +721,7 @@ setInterval(synchronize, 1000);
 setInterval(reportBuffering, 1000);
 video.addEventListener('canplay', reportBuffering);
 document.addEventListener?.('visibilitychange', () => {
-  if (!state) return;
+  if (!state || state.cinema) return;
   if (document.hidden) scheduleChat();
   else void refreshChat();
 });
@@ -634,8 +733,17 @@ attempt(async () => {
     inviteSource = fragment.get('source');
     history.replaceState(null, '', `/room/${room}`);
   }
+  if (!ticket && ['/', '/index.html', '/room/public'].includes(location.pathname)) {
+    try { room = (await api('/api/public/join', {})).room; }
+    catch (error) {
+      $('connection').textContent = '未加入';
+      $('empty-hint').textContent = error.message;
+      $('chat-status').textContent = '未连接';
+      return;
+    }
+  }
   if (!room) { $('chat-status').textContent = '未登录'; return; }
-  $('home').href = `/room/${room}`;
+  $('home').href = room === 'public' ? '/' : `/room/${room}`;
   $('manage').href = `/room/${room}/manage`;
   const discoveryPanel = $('online-panel');
   const toggleSource = $('toggle-source');
@@ -646,10 +754,11 @@ attempt(async () => {
   $('choose-source').onclick = () => { discoveryPanel.open = true; };
   discovery.setSource(inviteSource || sessionStorage.getItem(`watch-source:${room}`) || '');
   receive(await api('/api/state')); void refreshChat();
-  discoveryPanel.hidden = false;
+  discoveryPanel.hidden = !!state.user.guest;
   if (!atomShell.active) notice('已使用基础播放器，刷新可重试。', true);
   bufferClient = crypto.randomUUID();
   events = new EventSource(`/api/events?room=${encodeURIComponent(room)}&client=${bufferClient}`);
+  if (state.cinema) bindCinema(events);
   let disconnectTimer;
   events.onopen = () => { $('connection').textContent = '正在同步'; };
   events.onmessage = event => {
@@ -660,7 +769,14 @@ attempt(async () => {
   events.onerror = () => {
     $('connection').textContent = '重新连接中';
     const pauseDisconnected = () => { video.pause(); enabled = false; $('join').hidden = !state?.media; };
-    if (events.readyState === EventSource.CLOSED) { clearTimeout(disconnectTimer); pauseDisconnected(); }
+    if (events.readyState === EventSource.CLOSED) {
+      clearTimeout(disconnectTimer); pauseDisconnected();
+      if (state.cinema) {
+        $('connection').textContent = '连接已断开';
+        $('comment').disabled = $('send-comment').disabled = true;
+        notice('公共放映室连接已结束，请刷新页面重新加入。', true);
+      }
+    }
     else if (disconnectTimer === undefined) disconnectTimer = setTimeout(pauseDisconnected, 15000);
   };
   if (inviteSource && state.canControl) {
