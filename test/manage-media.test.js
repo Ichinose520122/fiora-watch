@@ -15,13 +15,21 @@ function fixture() {
   const elements = new Map(); const element = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
   const context = vm.createContext({ URL, URLSearchParams, Promise, console, location: { pathname: '/test' },
     document: { getElementById: element, createElement: tag => new Element(tag), querySelectorAll: () => [], addEventListener() {} },
-    window: { addEventListener() {} }, setInterval() {}, confirm: () => true,
+    window: { addEventListener() {} }, setInterval() {}, clearTimeout() {}, confirm: () => true,
   });
   context.createDiscovery = options => createDiscovery({ ...options, document: context.document });
   vm.runInContext(fs.readFileSync(new URL('../public/manage.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, ''), context);
   const run = code => vm.runInContext(code, context); return { element, context, run };
 }
 function flatten(node) { return [node.textContent, ...node.children.map(flatten)].join(' '); }
+
+test('a standalone management page without a room directs the viewer to Fiora', async () => {
+  const { element } = fixture();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element('management-layout').hidden, true);
+  assert.equal(element('back').href, '/fiora');
+  assert.match(element('notice').textContent, /观影邀请/);
+});
 
 test('paste a YouTube cookie without a file and clear the field after verification', async () => {
   const { run, element, context } = fixture();

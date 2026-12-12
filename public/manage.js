@@ -392,19 +392,42 @@ $('playback-settings-form').onsubmit = event => { event.preventDefault(); attemp
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopQrPolling(); else queueQrPoll(); });
 window.addEventListener('pagehide', () => { pageLeaving = true; stopQrPolling(); });
 window.addEventListener('pageshow', () => { pageLeaving = false; queueQrPoll(); });
+const settingsButtons = document.querySelectorAll('.settings-switch [data-form]');
+settingsButtons.forEach(button => {
+  button.onclick = () => {
+    settingsButtons.forEach(item => {
+      item.setAttribute('aria-pressed', String(item === button));
+      $(item.dataset.form).hidden = item !== button;
+    });
+    if (button.dataset.form === 'youtube-account-form' && !$('youtube-cookie-header').value) attempt(() => youtubeAccount());
+  };
+});
 document.querySelectorAll('[data-tab]').forEach(tab => { tab.onclick = () => {
   if (['bilibili', 'download', 'settings'].includes(tab.dataset.tab) && !state?.user.admin) return;
   stopQrPolling(); activeTab = tab.dataset.tab;
-  document.querySelectorAll('[data-tab]').forEach(node => node.classList.toggle('active', node === tab));
+  document.querySelectorAll('[data-tab]').forEach(node => {
+    node.classList.toggle('active', node === tab);
+    node.setAttribute('aria-pressed', String(node === tab));
+  });
   for (const name of ['online', 'local', 'download', 'bilibili', 'settings']) if ($(`${name}-panel`)) $(`${name}-panel`).hidden = name !== activeTab;
   if (activeTab === 'local') attempt(library);
   if (activeTab === 'download') attempt(downloads);
   if (activeTab === 'bilibili') { attempt(() => loadAccount()); queueQrPoll(); }
-  if (activeTab === 'settings') { attempt(() => cinemaSettings()); attempt(() => playbackSettings()); attempt(() => youtubeAccount()); }
+  if (activeTab === 'settings') {
+    attempt(() => cinemaSettings()); attempt(() => playbackSettings());
+    if (!$('youtube-account-form').hidden) attempt(() => youtubeAccount());
+  }
 }; });
 setInterval(() => { if (!document.hidden && state?.user.admin && activeTab === 'download') attempt(downloads); }, 2000);
 attempt(async () => {
-  if (!room) return; $('home').href = $('back').href = room === 'public' ? '/' : `/room/${room}`;
+  if (!room) {
+    $('back').href = '/fiora';
+    $('back').textContent = '前往 Fiora ↗';
+    $('management-layout').hidden = true;
+    notice('请从 Fiora 观影邀请进入放映室，再点击「媒体库」打开媒体中心。', true);
+    return;
+  }
+  $('home').href = $('back').href = room === 'public' ? '/' : `/room/${room}`;
   const seed = new URLSearchParams(location.hash.slice(1)).get('source'); history.replaceState(null, '', location.pathname); if (seed) sessionStorage.setItem(`watch-source:${room}`, seed);
   discovery.setSource(seed || sessionStorage.getItem(`watch-source:${room}`) || '');
   await refreshState();

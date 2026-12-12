@@ -1,0 +1,85 @@
+/* Shared finish for Watch controls. Keep card thumbnails, third-party
+   controls and the positioning of floating player buttons untouched. */
+body.obsidian {
+  --glass-top: #25272e;
+  --glass-base: #0a0b0f;
+  --glass-edge: #51545e;
+  --glass-shine: #ffffff0e;
+  --glass-text: #e3e5ec;
+}
+body.obsidian:is(.cinema-page,.management-page) :is(
+  #entry-actions a, #entry-actions button, #empty a,
+  .header-actions .nav-pill, #logout, #toggle-chat, #audience-button, #audience button,
+  #send-comment, #toggle, #fullscreen, #player-settings-button, #retry-player,
+  #unmute, #join, #overlay-back, .player-shell .setting-button, .room-panel-switch button,
+  .movie-meta-actions button, .episode-navigation button, button.episode,
+  .management button:not(.catalog-card,.queue-grip), .cinema-discovery button:not(.catalog-card,.queue-grip)
+) {
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background:
+    linear-gradient(116deg, transparent 5%, var(--glass-shine) 31%, transparent 49%) padding-box,
+    linear-gradient(180deg, var(--glass-top), #15161c 50%, var(--glass-base)) padding-box,
+    linear-gradient(165deg, var(--glass-edge), #35363e 38%, #21232c 70%, var(--glass-edge)) border-box;
+  box-shadow: inset 0 1px 0 #ffffff12, inset 0 -1px 1px #0009, 0 2px 4px #0003;
+  color: var(--glass-text);
+  text-shadow: 0 1px 2px #0009;
+  transition: border-color .14s, box-shadow .14s, color .14s;
+  -webkit-tap-highlight-color: transparent;
+
+  &:is(.primary, #entry-actions a, #empty a, #toggle, #toggle-source, #join, #send-comment) {
+    --glass-top: #41434d;
+    --glass-base: #08090d;
+    --glass-edge: #c2c6d1;
+    --glass-shine: #ffffff17;
+    --glass-text: #fff;
+    box-shadow: inset 0 1px 0 #ffffff24, inset 0 -2px 2px #0008, 0 3px 8px #0005;
+  }
+  &:is(.active, .selected, [aria-pressed=true], [aria-expanded=true]:not(#toggle-chat)) {
+    --glass-edge: #a4caff;
+    --glass-top: #273141;
+    --glass-text: #bbd9ff;
+    box-shadow: inset 0 -2px 0 #95bfffad, inset 0 1px 0 #ffffff1a, 0 2px 6px #0004;
+  }
+  &.danger {
+    --glass-edge: #995655;
+    --glass-text: #ffb4b0;
+  }
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      border-color: #ffffff4a;
+      --glass-shine: #ffffff20;
+      color: var(--glass-text);
+    }
+  }
+  &:focus-visible {
+    outline: 2px solid #c3deff;
+    outline-offset: 3px;
+  }
+  &:active:not(:disabled) {
+    --glass-top: #08090c;
+    --glass-shine: transparent;
+    box-shadow: inset 0 3px 6px #000b, 0 1px 0 #ffffff18;
+  }
+  &:disabled {
+    opacity: .5;
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+}
+body.obsidian #entry-actions :is(button,a) { border-radius: 13px; }
+body.obsidian #entry-actions a span { color: #c1d9fc; font-size: 19px; }
+body.obsidian #entry-actions button { --glass-top: #1b1d25; --glass-edge: #565966; }
+body.obsidian :is(#player-settings-button, #fullscreen, .player-shell .setting-button) { border-radius: 8px; }
+body.obsidian .player-shell .setting-button { padding-inline: 9px; }
+body.obsidian .management .tabs button { min-height: 40px; }
+body.obsidian .management .settings-switch { gap: 6px; }
+@media (max-width: 420px) {
+  body.obsidian .management .settings-switch button { padding-inline: 5px; }
+  body.obsidian .management .tabs button { padding-inline: 6px; }
+}
+@media (forced-colors: active) {
+  body.obsidian :is(button, .nav-pill, #empty a, #entry-actions a) { border: 1px solid ButtonText; }
+  body.obsidian :is(button.active, button[aria-pressed=true]) { outline: 2px solid Highlight; }
+}

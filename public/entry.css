@@ -1,0 +1,99 @@
+body.entering {
+  margin: 0;
+  background: #080f22;
+  color: #f4f7ff;
+  font: 16px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+body.entering > :not(#entry) { visibility: hidden; position: fixed; pointer-events: none; }
+body.entering:has(#entry.unavailable) { height: auto; overflow: auto; }
+body.entering #entry {
+  box-sizing: border-box;
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 108px 8vw;
+  background: #080f22;
+  color: #f4f7ff;
+}
+#entry.unavailable::before {
+  content: "";
+  z-index: -1;
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #070e20 1%, #080f23eb 22%, #10193699 41%, transparent 65%),
+    linear-gradient(0deg, #050a1c 0%, transparent 26%),
+    url("./rooftop.svg") 70% center / cover no-repeat;
+}
+.entry-brand {
+  position: absolute;
+  top: max(32px, env(safe-area-inset-top));
+  left: 8vw;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 24px/1 system-ui, sans-serif;
+  letter-spacing: -.8px;
+}
+.entry-brand i {
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 27px;
+  border: 2px solid #bcd7ff;
+  border-radius: 9px;
+}
+.entry-brand i::before {
+  content: "";
+  margin-left: 3px;
+  border-block: 6px solid transparent;
+  border-left: 9px solid #bcd7ff;
+}
+.entry-brand span { font-size: 11px; letter-spacing: 3px; color: #afbfdf; margin: 4px 0 0 2px; }
+.entry-label { color: #accaef; font-weight: 600; letter-spacing: .2em; font-size: 14px; }
+.entry-label::before { content: ""; display: inline-block; width: 32px; height: 2px; background: currentColor; vertical-align: middle; margin-right: 12px; }
+#entry-title { font-size: clamp(32px, 4.25vw, 76px); line-height: 1.25; letter-spacing: -.035em; margin: 18px 0; }
+#entry-detail { max-width: min(36vw, 25em); color: #c6cfe3; line-height: 1.95; margin: 0; }
+#entry-actions:not([hidden]) { display: flex; gap: 14px; margin-top: 36px; flex-wrap: wrap; }
+#entry-actions :is(a,button) {
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  text-decoration: none;
+  padding: 0 24px;
+  min-height: 48px;
+  color: #f4f7ff;
+  background: #14161e;
+  border: 1px solid #575b69;
+  border-radius: 12px;
+  cursor: pointer;
+}
+@media (max-aspect-ratio: 6/5), (max-width: 760px) {
+  body.entering #entry { padding: min(57svh, 124vw) 7vw max(44px, env(safe-area-inset-bottom)); align-items: start; }
+  #entry.unavailable::before {
+    bottom: auto;
+    height: min(61svh, 120vw);
+    background: linear-gradient(0deg, #080f22 0%, transparent 32%), url("./rooftop.svg") 89% 50% / cover no-repeat;
+  }
+  .entry-brand { left: 7vw; top: max(20px, env(safe-area-inset-top)); font-size: 20px; }
+  #entry-title { font-size: clamp(26px, 7.5vw, 48px); margin: 10px 0 14px; }
+  #entry-detail { font-size: 15px; max-width: 26em; }
+  #entry-actions:not([hidden]) { margin-top: 24px; gap: 10px; }
+  #entry-actions :is(a,button) { padding-inline: 16px; }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  body.entering #entry { padding: 80px 6vw 26px; }
+  #entry.unavailable::before { height: auto; bottom: 0; background: linear-gradient(90deg, #070e20 5%, #080f23cd 36%, transparent 70%), url("./rooftop.svg") 65% 50% / cover; }
+  .entry-brand { left: 6vw; top: 22px; }
+  .entry-label { display: none; }
+  #entry-title { font-size: 28px; }
+  #entry-detail { max-width: 44vw; font-size: 14px; }
+}

@@ -5,7 +5,7 @@ import { createDanmaku } from './danmaku.js';
 import { loadMediaEngine } from './media-engine.js';
 import { createDiscovery } from './discovery.js';
 const $ = id => document.getElementById(id);
-let room = /^\/room\/([a-f0-9]+)$/.exec(location.pathname)?.[1];
+let room;
 let audience = [];
 let publicMessages = [];
 let state; let receivedAt = 0; let currentMedia = ''; let mediaVersion = -1; let hls; let dash; let enabled = true; let events; let applying = false; let controlBusy = false; let episodeBusy = false; let episodeSignature = '';
@@ -69,17 +69,24 @@ function startDelay() {
   return Math.max(0, state.updatedAt - state.serverTime - (performance.now() - receivedAt));
 }
 function playbackStatus() {
-  $('playback-status').textContent = !state?.media ? '等待选择影片' : state.buffering ? '等待观众缓冲…' : startDelay() > 0 ? '正在预缓冲…' : state.canControl ? '房间同步播放' : '跟随房间播放';
+  const delay = startDelay();
+  const text = !state?.media ? '等待选片' : !enabled && !autoplayBlocked ? '等待重新连接'
+    : mediaFailed ? '加载失败' : state.ended ? '已播完' : state.paused ? '已暂停'
+    : state.buffering ? '等待观众缓冲' : delay > 0 && state.priming ? '服务器预缓冲中'
+    : delay > 0 ? Math.ceil(delay / 1000) + ' 秒后同步播放'
+    : autoplayBlocked ? '等待加入播放' : video.readyState < 3 ? '本机缓冲中' : '同步播放中';
+  const label = $('playback-status');
+  if (label.textContent !== text) label.textContent = text;
 }
 function replayPending() { return [queuedPlayback, inflightPlayback].some(intent => intent?.version === mediaVersion && intent.restart); }
 function synchronize({ forceSeek = false } = {}) {
   clearTimeout(prerollTimer);
   if (!state?.media) return;
   const delay = startDelay();
+  playbackStatus();
   if (delay > 0) prerollTimer = setTimeout(synchronize, Math.ceil(delay));
-  else if ($('connection').textContent === '预缓冲中') {
+  else if (['预缓冲中', '服务器预缓冲中'].includes($('connection').textContent)) {
     $('connection').textContent = state.paused ? '已暂停' : '同步播放中';
-    playbackStatus();
     updateJoin();
   }
   if (forceSeek) pendingSeek = true;
@@ -248,7 +255,7 @@ function receive(next) {
     $('chat-title').title = next.cinema.name;
     $('audience-button').hidden = false;
     $('comment').disabled = !next.cinema.canChat;
-    $('comment').placeholder = next.cinema.canChat ? '发送公共消息' : '当前仅可观看';
+    $('comment').placeholder = next.cinema.canChat ? '发条公共消息…' : '当前仅可观看';
     $('send-comment').disabled = sending || !next.cinema.canChat;
     $('online-panel').hidden = !!next.user.guest;
     next.viewers = audience;
@@ -259,8 +266,9 @@ function receive(next) {
   if ($('connection').dataset) $('connection').dataset.state = !next.media ? 'idle' : next.paused ? 'paused' : startDelay() > 0 ? 'preroll' : 'playing';
   $('choose-source').hidden = !next.canControl;
   $('toggle-source').hidden = !next.canControl && (!next.cinema || next.user.guest);
-  if (next.cinema) $('toggle-source').textContent = next.canControl ? '换片' : '点片';
-  $('empty-hint').textContent = next.canControl ? '搜片名，或者直接贴视频链接。' : '等房主选片';
+  $('empty-title').textContent = next.canControl ? '今天看什么？' : '等待选片';
+  $('empty-hint').textContent = next.canControl ? '搜索片名，或粘贴视频链接。' : '选好影片后，这里会自动开始播放。';
+  updateSourceButton();
   $('movie-meta').hidden = !next.media;
   const movieTitle = next.media?.title || '尚未选择影片';
   $('title').textContent = movieTitle; $('title').title = movieTitle;
@@ -485,6 +493,7 @@ async function selectMedia(media) {
   try {
     const result = await api('/api/media', { ...media, revision: state.revision });
     receive(await api('/api/state'));
+    $('online-panel').open = false;
     return result;
   } catch (error) {
     try { receive(await api('/api/state')); } catch { /* Report the selection error. */ }
@@ -505,10 +514,11 @@ $('retry-player').onclick = () => { if (state?.media) { notice(''); loadMedia(fa
 video.addEventListener('loadedmetadata', synchronize); video.addEventListener('canplay', synchronize);
 function renderTimeline() {
   const hasDuration = Number.isFinite(video.duration);
-  $('time').textContent = `${time(video.currentTime)} / ${time(hasDuration ? video.duration : 0)}`;
+  const value = `${time(video.currentTime)} / ${time(hasDuration ? video.duration : 0)}`;
+  if ($('time').textContent !== value) $('time').textContent = value;
   if (!hasDuration) return;
   const seek = $('seek');
-  seek.max = String(video.duration);
+  if (seek.max !== String(video.duration)) seek.max = String(video.duration);
   if (!locallySeeking && document.activeElement !== seek) seek.value = String(video.currentTime);
 }
 video.addEventListener('loadedmetadata', renderTimeline);
@@ -523,15 +533,15 @@ video.addEventListener('ended', () => {
   const extra = { position: video.duration, revision: state.revision, mediaVersion };
   attempt(() => action('ended', extra));
 });
+const messageClock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 const decodeText = value => String(value || '').replace(/&(?:lt|gt|amp|quot|#39);/g, entity => ({ '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'" })[entity]);
 function renderMessages(messages, force = false, append = false) {
   const signature = state?.cinema ? messages.at(-1)?.id : JSON.stringify(messages);
   if (!force && signature === lastMessages && !scrollAfterSend) return;
-  const list = $('messages'); const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
+  const list = $('messages'); const nearBottom = lastMessages === '' || list.scrollHeight - list.scrollTop - list.clientHeight < 64;
   const oldScroll = list.scrollTop; lastMessages = signature;
   if (append && list.querySelector('.chat-message')) {
-    const count = list.querySelectorAll('.chat-message');
-    if (count.length >= 200) count[0].remove();
+    if (list.childElementCount >= 200 + (state.cinema?.announcement ? 1 : 0)) list.querySelector('.chat-message').remove();
   } else {
     append = false;
     list.replaceChildren();
@@ -540,7 +550,7 @@ function renderMessages(messages, force = false, append = false) {
       note.id = 'cinema-announcement'; note.textContent = state.cinema.announcement; list.append(note);
     }
   }
-  if (!messages.length) { const empty = document.createElement('div'); empty.className = 'chat-empty'; empty.textContent = '还没有消息'; list.append(empty); }
+  if (!messages.length) { const empty = document.createElement('div'); empty.className = 'chat-empty'; empty.textContent = '还没有人发言'; list.append(empty); }
   let prevId = ''; let prevTime = 0;
   if (append && messages.length > 1) {
     prevId = messages.at(-2).user.id; prevTime = new Date(messages.at(-2).createdAt).getTime();
@@ -554,7 +564,7 @@ function renderMessages(messages, force = false, append = false) {
     const main = document.createElement('div'); main.className = 'message-main';
     const byline = document.createElement('div'); byline.className = 'message-byline';
     byline.textContent = message.user.name + (message.user.admin ? ' · 管理员' : '');
-    const stamp = document.createElement('time'); stamp.textContent = new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); byline.append(stamp);
+    const stamp = document.createElement('time'); stamp.textContent = messageClock.format(msgTime); byline.append(stamp);
     const bubble = document.createElement('div'); bubble.className = 'bubble'; bubble.textContent = message.deleted ? '消息已撤回' : state?.cinema ? message.content : decodeText(message.content);
     main.append(byline, bubble); row.append(avatar, main); list.append(row);
   }
@@ -725,33 +735,32 @@ document.addEventListener?.('visibilitychange', () => {
   if (document.hidden) scheduleChat();
   else void refreshChat();
 });
-attempt(async () => {
-  const fragment = new URLSearchParams(location.hash.slice(1)); const ticket = fragment.get('ticket');
-  let inviteSource;
-  if (ticket) {
-    history.replaceState(null, '', '/'); const result = await api('/api/session', { ticket }); room = result.room;
-    inviteSource = fragment.get('source');
-    history.replaceState(null, '', `/room/${room}`);
-  }
-  if (!ticket && ['/', '/index.html', '/room/public'].includes(location.pathname)) {
-    try { room = (await api('/api/public/join', {})).room; }
-    catch (error) {
-      $('connection').textContent = '未加入';
-      $('empty-hint').textContent = error.message;
-      $('chat-status').textContent = '未连接';
-      return;
-    }
-  }
-  if (!room) { $('chat-status').textContent = '未登录'; return; }
+function updateSourceButton() {
+  const open = $('online-panel').open;
+  $('toggle-source').textContent = open ? '收起选片' : !state?.canControl ? '点片' : state.media ? '换片' : '选片';
+  $('toggle-source').setAttribute('aria-expanded', String(!!open));
+}
+export async function startRoom(roomId, inviteSource) {
+  room = roomId;
   $('home').href = room === 'public' ? '/' : `/room/${room}`;
   $('manage').href = `/room/${room}/manage`;
   const discoveryPanel = $('online-panel');
   const toggleSource = $('toggle-source');
-  if (toggleSource) toggleSource.onclick = () => {
-    discoveryPanel.open = !discoveryPanel.open;
-    if (discoveryPanel.open) discoveryPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  };
-  $('choose-source').onclick = () => { discoveryPanel.open = true; };
+  function setSourcePanel(open) {
+    discoveryPanel.open = open;
+    updateSourceButton();
+    if (open) {
+      if (window.matchMedia('(max-width: 760px)').matches) showRoomPanel('chat');
+      discoveryPanel.scrollIntoView({ block: 'nearest' });
+      $('search').focus({ preventScroll: true });
+    } else toggleSource.focus();
+  }
+  toggleSource.onclick = () => setSourcePanel(!discoveryPanel.open);
+  $('choose-source').onclick = event => { event.preventDefault(); setSourcePanel(true); };
+  discoveryPanel.addEventListener('toggle', updateSourceButton);
+  discoveryPanel.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && discoveryPanel.open) setSourcePanel(false);
+  });
   discovery.setSource(inviteSource || sessionStorage.getItem(`watch-source:${room}`) || '');
   receive(await api('/api/state')); void refreshChat();
   discoveryPanel.hidden = !!state.user.guest;
@@ -768,6 +777,7 @@ attempt(async () => {
   };
   events.onerror = () => {
     $('connection').textContent = '重新连接中';
+    $('connection').dataset.state = 'disconnected';
     const pauseDisconnected = () => { video.pause(); enabled = false; $('join').hidden = !state?.media; };
     if (events.readyState === EventSource.CLOSED) {
       clearTimeout(disconnectTimer); pauseDisconnected();
@@ -779,7 +789,7 @@ attempt(async () => {
     }
     else if (disconnectTimer === undefined) disconnectTimer = setTimeout(pauseDisconnected, 15000);
   };
-  if (inviteSource && state.canControl) {
+  if (inviteSource && state.canControl) void attempt(async () => {
     try {
       notice('正在读取邀请片源…');
       await discovery.openInvite(inviteSource);
@@ -789,5 +799,5 @@ attempt(async () => {
       discoveryPanel.open = true;
       throw error;
     }
-  }
-});
+  });
+}

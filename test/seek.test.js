@@ -32,7 +32,7 @@ function fixture() {
     createPlayer: () => ({ toggleFullscreen() {}, begin() {}, fail() {} }),
   });
   const source = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '');
-  vm.runInContext(source, context);
+  vm.runInContext(source.replace('export async function startRoom', 'async function startRoom'), context);
   const state = (position = 10, revision = 1, version = 1) => ({ revision, mediaVersion: version, position, paused: true,
     serverTime: 0, updatedAt: 0, user: { name: 'owner' }, canControl: true,
     media: { url: `/movie-${version}.mp4`, kind: 'mp4', title: 'Movie' } });

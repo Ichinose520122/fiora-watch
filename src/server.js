@@ -805,6 +805,7 @@ export function createApp(config, dependencies = {}) {
   });
   const assets = publicAssets(path.resolve(here, '..'));
   app.use(assets);
+  app.get('/fiora', (_req, res) => res.redirect(config.issuer));
   app.get(['/', '/index.html', '/room/:id'], (_req, res) => res.type('html').send(assets.html('index.html')));
   app.get(['/manage.html', '/room/:id/manage'], (_req, res) => res.type('html').send(assets.html('manage.html')));
   app.use(express.static(path.resolve(here, '../public'), { etag: false }));

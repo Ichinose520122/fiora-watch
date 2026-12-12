@@ -1,3 +1,4 @@
+import { admit } from '../public/admission.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -38,7 +39,7 @@ function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }, globals 
   // Stub imported adapters, then execute the complete application including its
   // real receive -> loadMedia -> engine error path. No playback logic is copied.
   const source = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '');
-  vm.runInContext(source, context);
+  vm.runInContext(source.replace('export async function startRoom', 'async function startRoom'), context);
   const select = (overrides = {}, version = 1, room = {}) => {
     context.next = { revision: version, mediaVersion: version, position: 42, paused: true, serverTime: 0, updatedAt: 0,
       user: { name: 'viewer' }, canControl: true, ...room, media: { kind, provider: 'girigiri', title: `Episode ${version}`, playbackMode: 'direct', url: `https://cdn.example/episode-${version}.${kind}`, fallbackUrl: `/api/relay?version=${version}`, ...overrides } };
@@ -49,9 +50,43 @@ function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }, globals 
     if (kind === 'hls') { const engine = engines.at(-1); return () => engine.fail(); }
     const callback = video.onerror; return () => { video.error = { code: 4 }; callback(); };
   };
-  return { element, hasElement: id => elements.has(id), beginnings, failures, engines, select, sourceUrl, errorCallback,
+  return { element, start: id => context.startRoom(id), hasElement: id => elements.has(id), beginnings, failures, engines, select, sourceUrl, errorCallback,
     advance(ms) { now += ms; } };
 }
+
+test('the admission page keeps player scripts lazy and shares the obsidian theme with management', () => {
+  const read = name => fs.readFileSync(new URL('../public/' + name, import.meta.url), 'utf8');
+  const html = read('index.html');
+  assert.doesNotMatch(html, /(?:APlayer\.watch|lottie_svg\.min|\/app)\.js/);
+  assert.match(html, /src="\/entry\.js"/);
+  for (const page of [html, read('manage.html')]) assert.match(page, /href="\/obsidian\.css"/);
+});
+
+test('ticket exchange clears the fragment before sending and keeps the private invitation source', async () => {
+  const room = 'c'.repeat(48);
+  const visited = [];
+  const session = await admit({
+    location: { pathname: '/', hash: '#ticket=signed&source=https%3A%2F%2Fexample.org%2Ffilm' },
+    history: { replaceState(_a, _b, path) { visited.push(path); } },
+    fetch: async (url, request) => {
+      assert.deepEqual(visited, ['/']);
+      assert.equal(url, '/api/session');
+      assert.deepEqual(JSON.parse(request.body), { ticket: 'signed' });
+      return { ok: true, json: async () => ({ room }) };
+    },
+  });
+  assert.deepEqual(visited, ['/', '/room/' + room]);
+  assert.deepEqual(session, { room, inviteSource: 'https://example.org/film' });
+});
+
+test('both private room id lengths survive refresh and a closed public cinema stays closed', async () => {
+  for (const length of [24, 48]) {
+    const room = 'a'.repeat(length);
+    assert.deepEqual(await admit({ location: { hash: '', pathname: '/room/' + room } }), { room });
+  }
+  await assert.rejects(admit({ location: { hash: '', pathname: '/' }, fetch: async () =>
+    ({ ok: false, status: 404, json: async () => ({ error: 'closed' }) }) }), { status: 404 });
+});
 
 test('opening the root joins the public cinema without a ticket or private chat polling', async () => {
   const requests = [];
@@ -59,7 +94,7 @@ test('opening the root joins the public cinema without a ticket or private chat 
   const state = { id: 'public', revision: 0, position: 0, paused: true, updatedAt: 0, serverTime: 0,
     user: { id: 'guest-1', name: 'Guest', guest: true }, canControl: false,
     cinema: { name: 'Open cinema', announcement: 'Today', canChat: true, driftSeconds: 8 } };
-  const f = fixture('mp4', undefined, {
+  const browser = {
     location: { pathname: '/', hash: '' }, crypto, AbortSignal, sessionStorage: { getItem() {} },
     fetch: async (url, options) => {
       requests.push([url, options.headers['X-Watch-Room']]);
@@ -69,7 +104,9 @@ test('opening the root joins the public cinema without a ticket or private chat 
       constructor(url) { requests.push(url.split('&')[0]); }
       addEventListener(name, handler) { handlers.set(name, handler); }
     },
-  });
+  };
+  const f = fixture('mp4', undefined, browser);
+  await f.start((await admit(browser)).room);
   await flush();
   assert.deepEqual(requests, [['/api/public/join', ''], ['/api/state', 'public'], '/api/events?room=public']);
   assert.equal(f.element('identity').textContent, 'Guest');
@@ -91,6 +128,7 @@ test('selection preloads immediately and starts at the shared three-second deadl
   await flush();
   assert.match(f.sourceUrl(), /episode-1/);
   assert.equal(f.element('connection').textContent, '预缓冲中');
+  assert.equal(f.element('playback-status').textContent, '3 秒后同步播放');
   f.advance(2999);
   t.mock.timers.tick(2999);
   assert.equal(starts, 0);
@@ -98,6 +136,7 @@ test('selection preloads immediately and starts at the shared three-second deadl
   t.mock.timers.tick(1);
   await flush();
   assert.equal(starts, 1);
+  assert.equal(f.element('playback-status').textContent, '同步播放中');
   assert.equal(video.currentTime, 0);
 });
 
@@ -124,7 +163,7 @@ for (const kind of ['hls', 'mp4']) {
     assert.equal(f.hasElement('delivery-status'), false); assert.equal(f.beginnings.length, 1);
     const staleError = f.errorCallback(); staleError(); await flush();
     assert.equal(f.sourceUrl(), '/api/relay?version=1'); assert.equal(f.hasElement('delivery-status'), false);
-    assert.equal(f.element('playback-status').textContent, '房间同步播放');
+    assert.equal(f.element('playback-status').textContent, '已暂停');
     assert.equal(f.element('notice').textContent, '已自动调整播放方式，正在重新加载…');
     assert.doesNotMatch([f.element('playback-status').textContent, f.element('notice').textContent].join(' '), /中继|直连|proxy|direct/);
     assert.equal(f.beginnings.length, 2); assert.equal(f.beginnings[0].preserve, false); assert.equal(f.beginnings[1].preserve, true);

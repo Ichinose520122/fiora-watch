@@ -1,27 +1,27 @@
 :root {
   color-scheme: dark;
   scroll-padding-top: 70px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --bg: #0b100f;
-  --bg-subtle: #0c1312;
-  --panel: rgba(20, 29, 28, 0.92);
-  --panel-solid: #131e1d;
-  --panel-alt: rgba(24, 37, 35, 0.85);
-  --elevated: #1d2d2b;
-  --elevated-hover: #263a37;
-  --input-bg: #0a100f;
+  --radius-sm: 9px;
+  --radius-md: 14px;
+  --bg: #090e18;
+  --bg-subtle: #0d1421;
+  --panel: #121b2b;
+  --panel-solid: #131d2f;
+  --panel-alt: #192538;
+  --elevated: #1f2d43;
+  --elevated-hover: #304361;
+  --input-bg: #0b111e;
   --line: rgba(255, 255, 255, 0.07);
   --line-strong: rgba(255, 255, 255, 0.13);
-  --muted: #8ea5a1;
-  --muted-dim: #80938f;
-  --ink: #f0f7f6;
-  --ink-soft: #cfe0dd;
-  --accent: #5bb3a7;
-  --accent-hover: #72cbbf;
-  --accent-ink: #061513;
-  --soft: rgba(91, 179, 167, 0.14);
-  --soft-border: rgba(91, 179, 167, 0.32);
+  --muted: #abb9d1;
+  --muted-dim: #92a1b9;
+  --ink: #f0f5ff;
+  --ink-soft: #d7e1f4;
+  --accent: #a4cbff;
+  --accent-hover: #c7dfff;
+  --accent-ink: #081631;
+  --soft: rgba(138, 180, 232, 0.14);
+  --soft-border: rgba(138, 180, 232, 0.32);
   --success: #5bb3a7;
   --success-soft: rgba(91, 179, 167, 0.14);
   --danger: #f09289;
@@ -3128,9 +3128,7 @@ body.player-fullscreen {
 }
 
 
-/* ==========================================================================
-   Watch Room V2 — Warm Charcoal & Amber Screening Room (scoped to .cinema-page)
-   ========================================================================== */
+/* Screening room */
 
 body.cinema-page {
   --accent: #8ab4e8;
@@ -3138,8 +3136,8 @@ body.cinema-page {
   --accent-ink: #0b0e14;
   --soft: rgba(138, 180, 232, 0.14);
   --soft-border: rgba(138, 180, 232, 0.34);
-  --room-bg: #08090b;
-  --room-surface: #0f1115;
+  --room-bg: #090e18;
+  --room-surface: #111927;
   --room-elevated: rgba(255, 255, 255, 0.055);
   --room-border: rgba(255, 255, 255, 0.07);
   --room-border-strong: rgba(255, 255, 255, 0.14);
@@ -3147,7 +3145,7 @@ body.cinema-page {
   --room-accent-bright: #b6d2f5;
   --room-online: #6cd4a5;
   --room-text: #f0f2f5;
-  --room-muted: #8b8c94;
+  --room-muted: #a6b3ca;
   --room-scrim-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), 0 0 12px rgba(0, 0, 0, 0.55);
   background:
     radial-gradient(ellipse 64% 46% at 38% 18%, rgba(138, 180, 232, 0.055), transparent 72%),
@@ -3155,7 +3153,7 @@ body.cinema-page {
   color: var(--room-text);
 }
 
-/* Override Atom accent inside cinema room to warm amber */
+/* Share the room accent with Atom. */
 body.cinema-page .player-shell.uses-atom .atom-player {
   --color: #8ab4e8;
 }
@@ -3243,10 +3241,10 @@ body.cinema-page .player-shell.uses-atom .atom-video {
   }
 }
 
-/* Crisp, floating borderless topbar */
 body.cinema-page .room-topbar {
   position: relative;
-  height: 48px;
+  width: 100%;
+  height: 64px;
   padding: 0 clamp(14px, 2.5vw, 34px);
   background: transparent;
   backdrop-filter: none;
@@ -3311,6 +3309,7 @@ body.cinema-page .room-status::before {
 }
 
 body.cinema-page .room-status[data-state="paused"],
+body.cinema-page .room-status[data-state="preroll"],
 body.cinema-page .room-status[data-state="playing"],
 body.cinema-page .room-status[data-state="idle"] {
   display: none;
@@ -3437,7 +3436,7 @@ body.cinema-page .cinema-layout[data-chat="collapsed"] #chat-panel {
 
 /* Integrated Cinema Shell */
 body.cinema-page .player-shell {
-  border-radius: 0 0 4px 4px;
+  border-radius: 14px;
   background: #060608;
   border: 1px solid rgba(255, 255, 255, 0.07);
   box-shadow: 0 30px 80px -28px rgba(0, 0, 0, 0.95);
@@ -3445,10 +3444,10 @@ body.cinema-page .player-shell {
 }
 
 body.cinema-page .screen {
-  border-radius: 0;
+  border-radius: 13px 13px 0 0;
   border: 0;
   aspect-ratio: 16 / 9;
-  max-height: calc(100dvh - 175px);
+  max-height: calc(100dvh - 235px);
   background: #040406;
   box-shadow: none;
 }
@@ -3865,23 +3864,21 @@ body.cinema-page .cinema-layout .cinema-discovery {
   box-shadow: none;
 }
 
-/* Unboxed Companion Chat Column */
 body.cinema-page .chat-card {
-  border-radius: 0;
-  height: clamp(500px, calc(100dvh - 72px), 800px);
+  border-radius: 16px;
+  height: clamp(450px, calc(100dvh - 100px), 840px);
   position: sticky;
-  top: 56px;
-  background: transparent;
+  top: 18px;
+  background: var(--room-surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border: 0;
-  border-left: 1px solid var(--room-border);
+  border: 1px solid var(--room-border);
   box-shadow: none;
-  padding-left: 10px;
+  padding: 0 8px 8px;
 }
 
 body.cinema-page .chat-heading {
-  padding: 6px 8px 12px 10px;
+  padding: 14px 8px 14px 10px;
   background: transparent;
   border-bottom: 1px solid var(--room-border);
 }
@@ -3990,7 +3987,7 @@ body.cinema-page .self .bubble {
 }
 
 body.cinema-page .composer {
-  border-radius: 4px;
+  border-radius: 12px;
   margin: 4px 6px 4px 8px;
   background: rgba(255, 255, 255, 0.055);
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -4023,10 +4020,10 @@ body.cinema-page .composer-bottom a:hover {
 }
 
 body.cinema-page .composer-bottom button {
-  border-radius: 4px;
-  width: 28px;
-  height: 28px;
-  background: #eceff4;
+  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+  background: var(--room-accent-bright);
   color: #0b0e14;
   box-shadow: none;
 }
@@ -4124,7 +4121,7 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
   }
 
   body.cinema-page .room-topbar {
-    height: 44px;
+    height: 50px;
     padding: 0 10px;
     flex-shrink: 0;
     gap: 6px;
@@ -4375,8 +4372,9 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
     min-height: 0;
     height: auto;
     position: static;
-    border-left: 0;
-    padding-left: 0;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
   }
 
   body.cinema-page .chat-heading {
@@ -4656,10 +4654,22 @@ body.cinema-page .fiora-link-btn svg {
   height: 15px;
 }
 
-#cinema-form { display: grid; gap: 12px; margin-bottom: 28px; }
-#cinema-form label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-#cinema-form input:not([type=checkbox]) { flex: 1 1 9rem; min-width: 0; }
-#cinema-form input[type=number] { max-width: 7rem; }
+#cinema-form { display: grid; gap: 14px; margin: 0; }
+#cinema-form label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+#cinema-form input:not([type=checkbox]) { flex: 1 1 12rem; min-width: 0; padding: 10px 12px; color: var(--ink); background: var(--input-bg); border: 1px solid var(--line-strong); border-radius: 8px; }
+#cinema-form input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+.cinema-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-block: 10px; }
+#cinema-form .cinema-limits input { width: 100%; }
+.settings-switch { display: flex; gap: 4px; margin-bottom: 22px; flex-wrap: wrap; }
+.settings-switch button { font-size: 13px; padding: 9px 12px; color: var(--muted); background: transparent; border: none; box-shadow: none; }
+.settings-switch button[aria-pressed=true], .tabs button.active { background: var(--soft); color: var(--accent-hover); }
+.management-page .topbar { background: var(--bg); }
+.management-page .brand-icon { background: var(--soft); color: var(--accent); box-shadow: none; }
+@media (max-width: 760px) {
+  .cinema-limits { grid-template-columns: 1fr; }
+  #cinema-form .cinema-limits input { flex: 0 1 6rem; margin-left: auto; }
+  .settings-switch button { font-size: 12px; padding-inline: 7px; }
+}
 #cinema-form a, #audience-button { color: #a6c9f8; }
 #chat-title { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cinema-announcement { color: #c5d9f3; background: #8ab4e814; border-radius: 8px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; overflow-wrap: anywhere; }
@@ -4670,3 +4680,87 @@ body.cinema-page .fiora-link-btn svg {
 #audience-list > div { border-top: 1px solid #ffffff15; font-size: 13px; }
 #audience-list span { flex: 1; overflow-wrap: anywhere; }
 #audience button, #audience-button { font-size: 12px; padding: 6px 8px; min-height: 0; }
+
+/* The idle screen is a room entry point, with transport controls reserved for media. */
+.player-shell:has(#empty:not([hidden])) :is(.player-controls, .player-overlay-top, .player-loading) { display: none; }
+body.cinema-page .screen:has(#empty:not([hidden])) {
+  border-radius: inherit;
+  background: linear-gradient(90deg, #070e20ed 0%, #101936b0 35%, transparent 69%), url("./rooftop.svg") center / cover;
+}
+body.cinema-page #empty {
+  left: 7%;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0;
+  text-align: left;
+  max-width: 43%;
+}
+#empty h2 { font-size: clamp(21px, 2.3vw, 40px); margin-bottom: 10px; line-height: 1.3; }
+#empty-hint { color: #d3dff3; font-size: 14px; margin-bottom: 20px; text-wrap: balance; }
+#empty a { font-size: 14px; border-radius: 10px; padding: 10px 22px; }
+#empty a::after { content: '›'; margin-left: 8px; }
+body.cinema-page .chat-empty { color: var(--muted); align-content: center; gap: 14px; }
+.chat-empty::before {
+  content: "";
+  width: 42px;
+  height: 40px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 42 40' fill='none' stroke='%2399b8e8' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 7h18q7 0 7 7v9q0 7-7 7H19l-8 6v-6q-6 0-6-7v-9q0-7 7-7Z'/%3E%3Cpath stroke-linecap='round' stroke-width='3' d='M14 19h.1M21 19h.1M28 19h.1'/%3E%3C/svg%3E") no-repeat;
+}
+body.cinema-page .chat-heading-title { flex: 1; min-width: 0; }
+body.cinema-page .chat-heading h2 { font-size: 15px; }
+#audience-button { margin-left: auto; white-space: nowrap; border-radius: 8px; }
+body.cinema-page .movie-meta-body { align-items: center; min-width: 0; }
+body.cinema-page .movie-meta-body h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#playback-status { margin: 0; display: flex; gap: 7px; align-items: center; color: var(--room-accent-bright); font-size: 12px; line-height: 1.6; }
+#playback-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+body.cinema-page .chat-card .bubble { border-radius: 11px; font-size: 14px; }
+body.cinema-page .chat-card .avatar, body.cinema-page .viewers-pill, body.cinema-page .meta-chip,
+body.cinema-page .header-actions .nav-pill, body.cinema-page .header-actions .quiet { border-radius: 9px; }
+body.cinema-page .header-actions #toggle-source { color: var(--room-accent-bright); background: var(--soft); }
+body.cinema-page .cinema-layout .cinema-discovery { border-radius: 14px; background: var(--room-surface); }
+body.cinema-page .cinema-discovery > summary { color: var(--room-accent-bright); }
+@media (min-width: 761px) {
+  body.cinema-page .room-topbar .header-actions :is(.quiet,.meta-chip) { min-height: 34px; font-size: 13px; }
+  body.cinema-page .cinema-main { padding-bottom: 24px; }
+  body.cinema-page .cinema-layout { grid-template-columns: minmax(0,1fr) clamp(282px,25vw,368px); gap: 20px; }
+  body.cinema-page .cinema-layout[data-chat="collapsed"] { grid-template-columns: minmax(0,1fr); }
+  body.cinema-page .cinema-layout .cinema-discovery:not([open]) { padding: 14px 18px; }
+  body.cinema-page .screen:has(#empty:not([hidden])) { max-height: max(300px, calc(100dvh - 175px)); }
+}
+@media (max-width: 760px) {
+  body.cinema-page .header-actions :is(.nav-pill,.quiet) { min-height: 36px; font-size: 12px; padding: 5px 8px; }
+  body.cinema-page .header-actions .viewers-pill { min-width: 0; overflow: hidden; }
+  body.cinema-page .viewers-avatars { display: none; }
+  body.cinema-page .viewers-summary { padding-left: 5px; }
+  body.cinema-page .header-actions:has(#public-link:not([hidden])) .viewers-pill { display: none; }
+  body.cinema-page #empty { left: 6%; }
+  body.cinema-page #empty h2 { font-size: 20px; margin-bottom: 5px; }
+  #empty-hint { font-size: 12px; margin-bottom: 12px; }
+  #empty a { padding: 8px 14px; font-size: 13px; }
+  body.cinema-page .cinema-layout:has(.cinema-discovery[open]:not([hidden])) :is(.chat-card,.episode-panel,.room-panel-switch) { display: none; }
+  body.cinema-page .cinema-layout:has(.cinema-discovery[open]:not([hidden])) .player-card { flex: 1; min-height: 0; }
+  body.cinema-page .player-shell { flex-shrink: 0; }
+  body.cinema-page .cinema-layout .cinema-discovery[open] { max-height: none; min-height: 0; flex: 1; margin: 0; border-radius: 0; padding: 12px 16px; overscroll-behavior: contain; }
+  body.cinema-page .cinema-discovery .form-block .input-row { display: flex; flex-direction: row; flex-wrap: nowrap; }
+  body.cinema-page .cinema-discovery #search-button { flex: 0 0 auto; width: auto; }
+  body.cinema-page .cinema-discovery #search { min-width: 0; flex: 1; }
+  body.cinema-page .movie-meta-body { gap: 2px; flex-direction: column; align-items: flex-start; }
+  body.cinema-page .movie-meta-body h2 { max-width: 100%; }
+  body.cinema-page .movie-episode-badge { display: none; }
+  body.cinema-page .composer textarea, .cinema-discovery input, .management input { font-size: 16px; }
+  body.cinema-page .chat-heading { min-height: 44px; }
+  body.cinema-page.keyboard-open .screen:has(#empty:not([hidden])) { display: none; }
+  body.cinema-page .player-card:has(.cinema-discovery[open]:not([hidden])) :is(.player-shell,.movie-meta) { display: none; }
+  body.cinema-page .header-actions:has(#toggle-source[aria-expanded=true]) .viewers-pill { display: none; }
+  body.cinema-page .cinema-discovery[open] summary { position: sticky; top: -12px; padding-block: 12px; z-index: 1; background: var(--room-surface); }
+}
+@media (max-width: 420px) {
+  body.cinema-page .header-actions .viewers-pill { display: none; }
+  body.cinema-page .header-actions .quiet { padding-inline: 6px; }
+  .source-row button { padding-inline: 5px; font-size: 13px; white-space: nowrap; }
+  body.cinema-page .header-actions .meta-chip { max-width: 76px; overflow: hidden; }
+  body.cinema-page .room-topbar:has(#public-link:not([hidden])) .brand-icon { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-message, .status-pill::before, .viewer-avatar { animation: none; }
+}

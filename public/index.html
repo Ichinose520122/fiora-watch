@@ -4,12 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Fiora Watch</title>
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/vendor/atom/lottie_svg.min.js"></script>
-  <script defer src="/vendor/atom/APlayer.watch.js"></script>
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="/entry.css">
+  <link rel="stylesheet" href="/obsidian.css" id="button-theme">
+  <link rel="icon" href="/watch.svg" type="image/svg+xml">
+  <script type="module" src="/entry.js"></script>
 </head>
-<body class="cinema-page">
+<body class="cinema-page obsidian entering">
+  <section id="entry" aria-labelledby="entry-title">
+    <div class="entry-brand"><i aria-hidden="true"></i>fiora <span>WATCH</span></div>
+    <div class="entry-copy">
+      <div class="entry-label">同步影院</div>
+      <h1 id="entry-title" role="status">正在加入放映室…</h1>
+      <p id="entry-detail"></p>
+      <div id="entry-actions" hidden>
+        <a href="/fiora" rel="noreferrer">前往 Fiora <span aria-hidden="true">↗</span></a>
+        <button id="entry-retry" type="button">重新连接</button>
+      </div>
+      <noscript>请启用 JavaScript 后重新打开影院。</noscript>
+    </div>
+  </section>
   <header class="topbar room-topbar">
     <div class="topbar-left">
       <a class="brand" id="home" href="/">
@@ -32,7 +45,7 @@
         <span id="chat-unread-dot" class="chat-unread-dot" hidden></span>
         <span id="toggle-chat-label">收起聊天</span>
       </button>
-      <button id="toggle-source" class="quiet nav-pill" type="button" hidden>换片</button>
+      <button id="toggle-source" class="quiet nav-pill" type="button" aria-controls="online-panel" aria-expanded="false" hidden>换片</button>
       <span id="identity" class="identity"></span>
       <a id="public-link" class="quiet nav-pill" href="/" target="_blank" rel="noopener" hidden>公共影院</a>
       <a id="manage" class="quiet nav-pill" href="/" target="_blank" rel="noopener" hidden>媒体库</a>
@@ -63,15 +76,9 @@
             </div>
 
             <div id="empty">
-              <span class="empty-icon" aria-hidden="true">
-                <svg viewBox="0 0 48 48" fill="none">
-                  <rect x="6" y="9" width="36" height="30" rx="7" stroke="currentColor" stroke-width="2"/>
-                  <path d="M20 18.5 30 24l-10 5.5v-11Z" fill="currentColor"/>
-                </svg>
-              </span>
-              <h2>还没选片</h2>
+              <h2 id="empty-title">等待选片</h2>
               <p id="empty-hint">等房主选片</p>
-              <a id="choose-source" href="#online-panel" hidden>选片</a>
+              <a id="choose-source" href="#online-panel" hidden>选择影片</a>
             </div>
 
             <div id="player-loading" class="player-loading" role="status" hidden>
@@ -152,7 +159,7 @@
         <div id="movie-meta" class="movie-meta" hidden>
           <div class="movie-meta-body">
             <h2 id="title" title=""></h2>
-            <p id="playback-status" class="sr-only"></p>
+            <p id="playback-status"></p>
             <span id="movie-episode-badge" class="movie-episode-badge" hidden></span>
           </div>
           <div class="movie-meta-actions">
@@ -176,7 +183,7 @@
           <div id="episodes" class="episode-grid"></div>
         </section>
 
-        <details id="online-panel" class="panel cinema-discovery" open hidden>
+        <details id="online-panel" class="panel cinema-discovery" hidden>
           <summary>选片</summary>
           <!-- discovery-panel -->
         </details>
@@ -200,7 +207,7 @@
         </div>
         <form id="comment-form" class="composer">
           <label class="sr-only" for="comment">发送消息</label>
-          <textarea id="comment" rows="1" maxlength="2048" disabled></textarea>
+          <textarea id="comment" rows="1" maxlength="2048" placeholder="发条消息，和大家一起聊聊…" disabled></textarea>
           <div class="composer-bottom">
             <a id="back-to-fiora" class="fiora-link-btn" href="#" target="_blank" rel="noopener" aria-label="回到 Fiora" title="回到 Fiora">
               <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
