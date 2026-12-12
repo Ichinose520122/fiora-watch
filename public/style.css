@@ -20,7 +20,7 @@
   --accent: #a4cbff;
   --accent-hover: #c7dfff;
   --accent-ink: #081631;
-  --soft: rgba(138, 180, 232, 0.14);
+  --soft: rgba(var(--tint), 0.14);
   --soft-border: rgba(138, 180, 232, 0.32);
   --success: #5bb3a7;
   --success-soft: rgba(91, 179, 167, 0.14);
@@ -3135,7 +3135,7 @@ body.cinema-page {
   --accent-hover: #a8caf2;
   --accent-ink: #0b0e14;
   --soft: rgba(138, 180, 232, 0.14);
-  --soft-border: rgba(138, 180, 232, 0.34);
+  --soft-border: rgba(var(--tint), 0.34);
   --room-bg: #090e18;
   --room-surface: #111927;
   --room-elevated: rgba(255, 255, 255, 0.055);
@@ -3148,14 +3148,14 @@ body.cinema-page {
   --room-muted: #a6b3ca;
   --room-scrim-shadow: 0 1px 4px rgba(0, 0, 0, 0.92), 0 0 12px rgba(0, 0, 0, 0.55);
   background:
-    radial-gradient(ellipse 64% 46% at 38% 18%, rgba(138, 180, 232, 0.055), transparent 72%),
+    radial-gradient(ellipse 64% 46% at 38% 18%, rgba(var(--tint), 0.055), transparent 72%),
     var(--room-bg);
   color: var(--room-text);
 }
 
 /* Share the room accent with Atom. */
 body.cinema-page .player-shell.uses-atom .atom-player {
-  --color: #8ab4e8;
+  --color: var(--room-accent);
 }
 
 body.cinema-page .player-shell.uses-atom .atom-video-progress .atom-control-progress .progress .atom-chapter .atom-progress .atom-loaded {
@@ -3163,12 +3163,12 @@ body.cinema-page .player-shell.uses-atom .atom-video-progress .atom-control-prog
 }
 
 body.cinema-page .player-shell.uses-atom .atom-video-progress .atom-control-progress .progress .atom-chapter .atom-progress .atom-played {
-  background: linear-gradient(90deg, #6a96cc, #b6d2f5);
+  background: linear-gradient(90deg, var(--room-accent), var(--room-accent-bright));
 }
 
 body.cinema-page .player-shell.uses-atom .atom-video-progress .atom-control-progress .progress-hint .time {
   background: rgba(16, 16, 20, 0.95);
-  border: 1px solid rgba(138, 180, 232, 0.35);
+  border: 1px solid rgba(var(--tint), 0.35);
   color: var(--room-text);
 }
 
@@ -3274,8 +3274,8 @@ body.cinema-page .brand-icon {
   width: 26px;
   height: 26px;
   border-radius: 4px;
-  background: rgba(138, 180, 232, 0.14);
-  border: 1px solid rgba(138, 180, 232, 0.34);
+  background: rgba(var(--tint), 0.14);
+  border: 1px solid rgba(var(--tint), 0.34);
   color: var(--room-accent-bright);
   box-shadow: none;
 }
@@ -3408,8 +3408,8 @@ body.cinema-page .notice {
   padding: 8px 14px;
   margin-bottom: 10px;
   font-size: 12.5px;
-  background: rgba(138, 180, 232, 0.12);
-  border-color: rgba(138, 180, 232, 0.28);
+  background: rgba(var(--tint), 0.12);
+  border-color: rgba(var(--tint), 0.28);
   color: #dce9fa;
 }
 
@@ -3552,7 +3552,7 @@ body.cinema-page .player-shell .volume input::-webkit-slider-runnable-track {
 body.cinema-page .player-shell input[type=range]::-webkit-slider-thumb {
   background: var(--room-accent-bright);
   border-color: #121216;
-  box-shadow: 0 0 0 1px rgba(138, 180, 232, 0.5), 0 2px 6px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 0 1px rgba(var(--tint), 0.5), 0 2px 6px rgba(0, 0, 0, 0.6);
 }
 
 body.cinema-page .volume-icon {
@@ -3603,7 +3603,7 @@ body.cinema-page .setting-button[aria-expanded=true] {
 
 body.cinema-page .setting-button.selected,
 body.cinema-page #danmaku-toggle[aria-pressed=true] {
-  background: rgba(138, 180, 232, 0.16);
+  background: rgba(var(--tint), 0.16);
   color: var(--room-accent-bright);
 }
 
@@ -3642,8 +3642,8 @@ body.cinema-page .player-menu button {
 
 body.cinema-page .player-menu button[aria-checked=true] {
   color: var(--room-accent-bright);
-  background: rgba(138, 180, 232, 0.16);
-  border-color: rgba(138, 180, 232, 0.28);
+  background: rgba(var(--tint), 0.16);
+  border-color: rgba(var(--tint), 0.28);
 }
 
 @media (width > 760px) {
@@ -3792,8 +3792,8 @@ body.cinema-page .meta-chip span {
 }
 
 body.cinema-page .meta-chip:hover {
-  background: rgba(138, 180, 232, 0.14);
-  border-color: rgba(138, 180, 232, 0.34);
+  background: rgba(var(--tint), 0.14);
+  border-color: rgba(var(--tint), 0.34);
   color: #ffffff;
   transform: none;
 }
@@ -3809,8 +3809,8 @@ body.cinema-page .tab-dot {
 }
 
 body.cinema-page .cinema-layout[data-chat="collapsed"] #toggle-chat {
-  background: rgba(138, 180, 232, 0.16);
-  border-color: rgba(138, 180, 232, 0.38);
+  background: rgba(var(--tint), 0.16);
+  border-color: rgba(var(--tint), 0.38);
   color: var(--room-accent-bright);
 }
 
@@ -3850,8 +3850,8 @@ body.cinema-page .episode:hover:not(:disabled) {
 
 body.cinema-page .episode.active,
 body.cinema-page .episode.active:disabled {
-  background: rgba(138, 180, 232, 0.18);
-  border-color: rgba(138, 180, 232, 0.45);
+  background: rgba(var(--tint), 0.18);
+  border-color: rgba(var(--tint), 0.45);
   color: var(--room-accent-bright);
   opacity: 1;
 }
@@ -3957,7 +3957,7 @@ body.cinema-page .avatar {
 }
 
 body.cinema-page .chat-message.self .avatar {
-  background: rgba(138, 180, 232, 0.22);
+  background: rgba(var(--tint), 0.22);
   color: var(--room-accent-bright);
   border: 0;
 }
@@ -3980,8 +3980,8 @@ body.cinema-page .bubble {
 }
 
 body.cinema-page .self .bubble {
-  background: rgba(138, 180, 232, 0.17);
-  border: 1px solid rgba(138, 180, 232, 0.24);
+  background: rgba(var(--tint), 0.17);
+  border: 1px solid rgba(var(--tint), 0.24);
   color: #eef4fc;
   box-shadow: none;
 }
@@ -3995,8 +3995,8 @@ body.cinema-page .composer {
 }
 
 body.cinema-page .composer:focus-within {
-  border-color: rgba(138, 180, 232, 0.55);
-  box-shadow: 0 0 0 2px rgba(138, 180, 232, 0.14);
+  border-color: rgba(var(--tint), 0.55);
+  box-shadow: 0 0 0 2px rgba(var(--tint), 0.14);
 }
 
 body.cinema-page .composer textarea {
@@ -4271,7 +4271,7 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
   }
 
   body.cinema-page #subtitle-button.selected {
-    background: rgba(138, 180, 232, 0.18);
+    background: rgba(var(--tint), 0.18);
     color: var(--room-accent-bright);
   }
 
@@ -4338,8 +4338,8 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
   }
 
   body.cinema-page .room-panel-switch button[aria-pressed=true] {
-    background: rgba(138, 180, 232, 0.16);
-    border-color: rgba(138, 180, 232, 0.34);
+    background: rgba(var(--tint), 0.16);
+    border-color: rgba(var(--tint), 0.34);
     color: var(--room-accent-bright);
   }
 
@@ -4660,6 +4660,9 @@ body.cinema-page .fiora-link-btn svg {
 #cinema-form input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 .cinema-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-block: 10px; }
 #cinema-form .cinema-limits input { width: 100%; }
+@media (min-width: 761px) {
+  #cinema-form .cinema-limits label { display: grid; grid-template-rows: 1fr auto; align-items: end; min-width: 0; }
+}
 .settings-switch { display: flex; gap: 4px; margin-bottom: 22px; flex-wrap: wrap; }
 .settings-switch button { font-size: 13px; padding: 9px 12px; color: var(--muted); background: transparent; border: none; box-shadow: none; }
 .settings-switch button[aria-pressed=true], .tabs button.active { background: var(--soft); color: var(--accent-hover); }
@@ -4704,7 +4707,8 @@ body.cinema-page .chat-empty { color: var(--muted); align-content: center; gap: 
   content: "";
   width: 42px;
   height: 40px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 42 40' fill='none' stroke='%2399b8e8' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 7h18q7 0 7 7v9q0 7-7 7H19l-8 6v-6q-6 0-6-7v-9q0-7 7-7Z'/%3E%3Cpath stroke-linecap='round' stroke-width='3' d='M14 19h.1M21 19h.1M28 19h.1'/%3E%3C/svg%3E") no-repeat;
+  background: var(--room-accent);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 42 40' fill='none' stroke='%2399b8e8' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 7h18q7 0 7 7v9q0 7-7 7H19l-8 6v-6q-6 0-6-7v-9q0-7 7-7Z'/%3E%3Cpath stroke-linecap='round' stroke-width='3' d='M14 19h.1M21 19h.1M28 19h.1'/%3E%3C/svg%3E") no-repeat;
 }
 body.cinema-page .chat-heading-title { flex: 1; min-width: 0; }
 body.cinema-page .chat-heading h2 { font-size: 15px; }

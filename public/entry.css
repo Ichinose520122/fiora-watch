@@ -4,7 +4,7 @@ body.entering {
   color: #f4f7ff;
   font: 16px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-body.entering > :not(#entry) { visibility: hidden; position: fixed; pointer-events: none; }
+body.entering > :not(#entry,#theme-picker) { visibility: hidden; position: fixed; pointer-events: none; }
 body.entering:has(#entry.unavailable) { height: auto; overflow: auto; }
 body.entering #entry {
   box-sizing: border-box;
@@ -51,10 +51,10 @@ body.entering #entry {
   content: "";
   margin-left: 3px;
   border-block: 6px solid transparent;
-  border-left: 9px solid #bcd7ff;
+  border-left: 9px solid currentColor;
 }
 .entry-brand span { font-size: 11px; letter-spacing: 3px; color: #afbfdf; margin: 4px 0 0 2px; }
-.entry-label { color: #accaef; font-weight: 600; letter-spacing: .2em; font-size: 14px; }
+.entry-label { color: var(--room-accent-bright, #accaef); font-weight: 600; letter-spacing: .2em; font-size: 14px; }
 .entry-label::before { content: ""; display: inline-block; width: 32px; height: 2px; background: currentColor; vertical-align: middle; margin-right: 12px; }
 #entry-title { font-size: clamp(32px, 4.25vw, 76px); line-height: 1.25; letter-spacing: -.035em; margin: 18px 0; }
 #entry-detail { max-width: min(36vw, 25em); color: #c6cfe3; line-height: 1.95; margin: 0; }

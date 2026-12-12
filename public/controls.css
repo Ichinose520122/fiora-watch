@@ -1,0 +1,277 @@
+/* The page and each miniature preview use the same palette values. */
+:root, [data-palette="sky"] {
+  --primary: #a9caff; --tint: 132, 175, 242;
+  --control-fill: #1d2a41; --control-border: #425f8b;
+  --canvas: #090e18; --sheet: #111927;
+}
+[data-palette="mist"] {
+  --primary: #c1cff5; --tint: 151, 175, 232;
+  --control-fill: #202637; --control-border: #465474;
+  --canvas: #10121b; --sheet: #191d29;
+}
+[data-palette="mint"] {
+  --primary: #8de5ca; --tint: 81, 198, 166;
+  --control-fill: #15372f; --control-border: #357666;
+  --canvas: #071411; --sheet: #10241f;
+}
+[data-palette="iris"] {
+  --primary: #d2b4ff; --tint: 173, 134, 248;
+  --control-fill: #33244e; --control-border: #71549e;
+  --canvas: #110d1e; --sheet: #211931;
+}
+[data-palette="amber"] {
+  --primary: #ffc581; --tint: 245, 158, 77;
+  --control-fill: #422b19; --control-border: #896039;
+  --canvas: #17100c; --sheet: #281e18;
+}
+[data-palette="obsidian"] {
+  --primary: #e4e8f0; --tint: 163, 175, 197;
+  --control-fill: #262932; --control-border: #687080;
+  --canvas: #08090b; --sheet: #14161b;
+}
+body.watch-ui {
+  --room-bg: var(--canvas);
+  --room-surface: var(--sheet);
+  --bg: var(--canvas);
+  --panel: var(--sheet);
+  --panel-solid: var(--sheet);
+  --panel-alt: var(--control-fill);
+  --bg-subtle: var(--canvas);
+  --input-bg: var(--canvas);
+  --elevated: var(--control-fill);
+  --elevated-hover: var(--control-border);
+  --room-accent: rgb(var(--tint));
+  --room-accent-bright: var(--primary);
+  --control-ink: var(--primary);
+  --accent: var(--primary);
+  --accent-ink: #101628;
+  --soft: rgba(var(--tint), .14);
+  --soft-border: rgba(var(--tint), .32);
+  --accent-hover: color-mix(in srgb, var(--primary), white 30%);
+  --muted: #b0b4c1;
+  --muted-dim: #979eaf;
+  --room-muted: #aab0c0;
+  background: radial-gradient(ellipse 64% 46% at 38% 18%, rgba(var(--tint), .055), transparent 72%), var(--room-bg);
+}
+body.watch-ui.entering #entry { background-color: var(--canvas); }
+body.watch-ui .topbar:not(.room-topbar) { background: var(--canvas); }
+body.watch-ui .cinema-layout .cinema-discovery, body.watch-ui #audience { background: var(--sheet); }
+body.watch-ui .brand-sub, body.watch-ui .entry-brand span { color: var(--muted); }
+body.watch-ui #cinema-announcement { background: var(--soft); color: var(--primary); }
+body.watch-ui #cinema-form a { color: var(--primary); }
+body.watch-ui .brand-icon, .watch-ui .entry-brand i {
+  background: var(--control-fill);
+  border: 1px solid var(--control-border);
+  color: var(--room-accent-bright);
+  box-shadow: none;
+  border-radius: 6px;
+}
+@media (min-width: 761px) {
+  body.watch-ui .brand-icon { width: 32px; height: 32px; }
+  body.watch-ui .brand-icon svg { width: 19px; height: 19px; }
+  body.watch-ui .brand { font-size: 21px; gap: 10px; }
+  body.watch-ui .brand-sub { font-size: 11px; letter-spacing: 2.5px; padding-left: 12px; }
+}
+
+/* Keep third-party controls and the positioning of floating buttons intact. */
+body.watch-ui:is(.cinema-page,.management-page) :is(
+  #entry-actions a, #entry-actions button, #empty a,
+  .header-actions .nav-pill, #logout, #toggle-chat, #audience-button, #audience button,
+  #send-comment, #toggle, #fullscreen, #player-settings-button, #retry-player,
+  #unmute, #join, #overlay-back, .player-shell .setting-button, .room-panel-switch button,
+  .movie-meta-actions button, .episode-navigation button, button.episode,
+  .management button:not(.catalog-card,.queue-grip), .cinema-discovery button:not(.catalog-card,.queue-grip)
+) {
+  --surface: var(--control-fill);
+  --edge: var(--control-border);
+  --ink-button: var(--control-ink);
+  --hover: color-mix(in srgb, var(--control-fill), var(--primary) 12%);
+  --pressed: var(--canvas);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-button);
+  box-shadow: none;
+  text-shadow: none;
+  transition: background-color .14s, border-color .14s, color .14s;
+  -webkit-tap-highlight-color: transparent;
+
+  /* The transport strip and navigation share one surface until selected. */
+  &:is(.quiet, .nav-pill, .tabs button, .settings-switch button, .setting-button,
+       #fullscreen, #player-settings-button, #toggle-chat, #logout) {
+    --surface: transparent;
+    --edge: transparent;
+    --ink-button: #c1cbe0;
+    --hover: #ffffff0e;
+  }
+  &:is(.active, .selected, [aria-pressed=true], [aria-expanded=true]:not(#toggle-chat),
+       #toggle-source, #audience-button) {
+    --surface: var(--control-fill);
+    --edge: var(--control-border);
+    --ink-button: var(--room-accent-bright);
+    --hover: color-mix(in srgb, var(--control-fill), var(--primary) 10%);
+  }
+  &:is(.primary, #entry-actions a, #empty a, #toggle, #join, #send-comment) {
+    --surface: var(--room-accent-bright);
+    --ink-button: var(--accent-ink);
+    --edge: transparent;
+    --hover: var(--accent-hover);
+    --pressed: var(--room-accent);
+  }
+  &.danger {
+    --surface: #f0928914;
+    --edge: #f0928940;
+    --ink-button: #ffb4b0;
+    --hover: #622f38;
+  }
+  /* Keep the original reflective finish exclusive to the obsidian palette. */
+  [data-palette="obsidian"] & {
+    --edge: #51545e;
+    --ink-button: #e3e5ec;
+    --shine: #ffffff0e;
+    --top: #25272e;
+    --glass: linear-gradient(116deg, transparent 5%, var(--shine) 31%, transparent 49%) padding-box,
+      linear-gradient(180deg, var(--top), #15161c 50%, #0a0b0f) padding-box,
+      linear-gradient(165deg, var(--edge), #35363e 38%, #21232c 70%, var(--edge)) border-box;
+    border-color: transparent;
+    background: var(--glass);
+    box-shadow: inset 0 1px 0 #ffffff12, inset 0 -1px 1px #0009, 0 2px 4px #0003;
+    &:is(.primary, #entry-actions a, #empty a, #toggle, #toggle-source, #join, #send-comment) {
+      --top: #41434d; --edge: #c2c6d1; --shine: #ffffff17; --ink-button: #fff;
+    }
+    &:is(.active, .selected, [aria-pressed=true], [aria-expanded=true]:not(#toggle-chat)) {
+      --edge: #a4caff; --top: #273141; --ink-button: #bbd9ff;
+      box-shadow: inset 0 -2px 0 #95bfffad, inset 0 1px 0 #ffffff1a;
+    }
+    &.danger { --edge: #995655; --ink-button: #ffb4b0; }
+    &:hover:not(:disabled) { --shine: #ffffff20; --hover: var(--glass); }
+    &:active:not(:disabled) { --pressed: #0a0b0f; }
+  }
+  @media (hover: hover) {
+    &:hover:not(:disabled) { background: var(--hover); color: var(--ink-button); }
+  }
+  &:focus-visible { outline: 2px solid var(--room-accent-bright); outline-offset: 3px; }
+  &:active:not(:disabled) { background: var(--pressed); }
+  &:disabled { opacity: .5; cursor: not-allowed; }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+}
+body.watch-ui #entry-actions :is(button,a) { border-radius: 10px; }
+body.watch-ui #entry-actions a span { color: inherit; font-size: 19px; }
+body.watch-ui .player-shell .volume-icon { color: #c1cbe0; }
+body.watch-ui .player-shell .volume-icon.muted { color: var(--danger); }
+body.watch-ui .player-shell .setting-button { padding-inline: 9px; }
+body.watch-ui .management .tabs button { min-height: 40px; }
+body.watch-ui .management .settings-switch { gap: 6px; }
+@media (max-width: 420px) {
+  body.watch-ui .management .settings-switch button { padding-inline: 5px; }
+  body.watch-ui .management .tabs button { padding-inline: 6px; }
+}
+@media (forced-colors: active) {
+  body.watch-ui :is(button, .nav-pill, #empty a, #entry-actions a) { border: 1px solid ButtonText; }
+  body.watch-ui :is(button.active, button[aria-pressed=true]) { outline: 2px solid Highlight; }
+}
+
+/* The picker is also available before the player stylesheet is loaded. */
+.watch-ui .theme-button, #theme-picker button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 500;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--primary);
+  border: 1px solid var(--control-border);
+  background: var(--control-fill);
+  border-radius: 9px;
+  padding: 0 11px;
+  height: 36px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+}
+.watch-ui .theme-button[hidden] { display: none; }
+.watch-ui .theme-button:hover, #theme-picker button:hover { background: var(--control-border); color: white; }
+.watch-ui #entry .theme-button { position: absolute; top: max(30px, env(safe-area-inset-top)); right: 8vw; }
+.watch-ui .theme-button:focus-visible, #theme-picker button:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+#theme-picker, #theme-picker * { box-sizing: border-box; }
+#theme-picker {
+  width: min(460px, 94vw);
+  max-height: 92dvh;
+  margin: auto;
+  padding: 22px;
+  color: #f1f4fb;
+  background: var(--sheet);
+  border: 1px solid #ffffff20;
+  border-radius: 20px;
+  box-shadow: 0 20px 80px #0008;
+  font: inherit;
+  overscroll-behavior: contain;
+}
+#theme-picker::backdrop { background: #030610b8; }
+#theme-picker .theme-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+#theme-picker h2 { margin: 0; font-size: 19px; color: inherit; }
+#theme-picker button { width: 34px; height: 34px; padding: 0; border-radius: 50%; background: #ffffff0a; color: #e3e8f1; border: 0; }
+#theme-picker button:hover { background: #ffffff20; }
+#theme-picker p { color: var(--muted); font-size: 13px; margin: 16px 0 0; }
+.theme-list { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+#theme-picker label {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--canvas);
+  border: 1px solid #ffffff1c;
+  border-radius: 13px;
+  cursor: pointer;
+}
+#theme-picker label:hover { border-color: var(--control-border); }
+#theme-picker label:has(:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+#theme-picker label:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 4px; }
+#theme-picker input[type=radio] {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  outline: none;
+  opacity: 0;
+  cursor: pointer;
+}
+.theme-name { color: #e7ebf4; font: 500 14px/1.4 system-ui, sans-serif; display: flex; align-items: center; justify-content: space-between; }
+.theme-name::after { content: ""; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 1px solid #ffffff4a; }
+:checked ~ .theme-name::after { content: "✓"; border: 0; color: #101628; background: var(--primary); font: 700 12px/16px system-ui; text-align: center; }
+.theme-preview { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 8px; background: var(--sheet); }
+.theme-preview i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--primary); }
+.theme-preview i:first-child::before { content: ""; border-block: 5px solid transparent; border-left: 8px solid #121826; margin-left: 2px; }
+.theme-preview b { height: 4px; border-radius: 4px; flex: 1; background: linear-gradient(90deg, rgb(var(--tint)), var(--primary) 60%, #ffffff28 60%); }
+.theme-preview i:last-child { background: var(--control-fill); border: 1px solid var(--control-border); color: var(--primary); }
+.theme-preview i:last-child::after {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  mask: linear-gradient(#000 0 0) 0 0 / 38% 38% space;
+}
+.theme-list [data-palette="obsidian"] .theme-preview i:first-child { background: linear-gradient(#494c56,#191a20 50%,#08090b); border: 1px solid #9095a0; }
+.theme-list [data-palette="obsidian"] .theme-preview i:first-child::before { border-left-color: white; }
+@media (max-width: 900px) {
+  .watch-ui .theme-button { width: 36px; padding: 0; }
+  .watch-ui .theme-button span { display: none; }
+  .watch-ui #entry .theme-button { right: 7vw; top: max(18px, env(safe-area-inset-top)); }
+}
+@media (max-width: 480px) {
+  #theme-picker { padding: 16px; }
+  .theme-list { gap: 10px; }
+  #theme-picker label { padding: 9px; }
+  .theme-preview { padding: 9px; gap: 7px; }
+  .theme-preview i { width: 22px; height: 22px; }
+  body.watch-ui .header-actions .viewers-pill { display: none; }
+}
+@media (max-width: 370px) {
+  body.watch-ui .room-topbar:has(#public-link:not([hidden])) .header-actions .quiet { padding-inline: 3px; }
+  body.watch-ui .room-topbar:has(#public-link:not([hidden])) .brand { font-size: 13px; }
+}

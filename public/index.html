@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Fiora Watch</title>
   <link rel="stylesheet" href="/entry.css">
-  <link rel="stylesheet" href="/obsidian.css" id="button-theme">
+  <link rel="stylesheet" href="/controls.css" id="button-theme">
   <link rel="icon" href="/watch.svg" type="image/svg+xml">
+  <script defer src="/theme.js"></script>
   <script type="module" src="/entry.js"></script>
 </head>
-<body class="cinema-page obsidian entering">
+<body class="cinema-page watch-ui entering">
   <section id="entry" aria-labelledby="entry-title">
+    <button type="button" class="theme-button" hidden>主题</button>
     <div class="entry-brand"><i aria-hidden="true"></i>fiora <span>WATCH</span></div>
     <div class="entry-copy">
       <div class="entry-label">同步影院</div>
@@ -49,6 +51,7 @@
       <span id="identity" class="identity"></span>
       <a id="public-link" class="quiet nav-pill" href="/" target="_blank" rel="noopener" hidden>公共影院</a>
       <a id="manage" class="quiet nav-pill" href="/" target="_blank" rel="noopener" hidden>媒体库</a>
+      <button type="button" class="theme-button" hidden>主题</button>
       <button id="logout" class="quiet" type="button" hidden>退出</button>
     </div>
   </header>

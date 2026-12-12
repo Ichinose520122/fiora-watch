@@ -54,12 +54,16 @@ function fixture(kind, timers = { setTimeout() {}, clearTimeout() {} }, globals 
     advance(ms) { now += ms; } };
 }
 
-test('the admission page keeps player scripts lazy and shares the obsidian theme with management', () => {
+test('the admission page keeps player scripts lazy and shares control styles with management', () => {
   const read = name => fs.readFileSync(new URL('../public/' + name, import.meta.url), 'utf8');
   const html = read('index.html');
   assert.doesNotMatch(html, /(?:APlayer\.watch|lottie_svg\.min|\/app)\.js/);
   assert.match(html, /src="\/entry\.js"/);
-  for (const page of [html, read('manage.html')]) assert.match(page, /href="\/obsidian\.css"/);
+  for (const page of [html, read('manage.html')]) {
+    assert.match(page, /href="\/controls\.css"/);
+    assert.match(page, /src="\/theme\.js"/);
+    assert.match(page, /class="theme-button"/);
+  }
 });
 
 test('ticket exchange clears the fragment before sending and keeps the private invitation source', async () => {

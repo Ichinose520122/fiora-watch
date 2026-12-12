@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Fiora Watch · 媒体中心</title>
   <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/obsidian.css">
+  <link rel="stylesheet" href="/controls.css">
   <link rel="icon" href="/watch.svg" type="image/svg+xml">
+  <script defer src="/theme.js"></script>
   <script type="module" src="/manage.js"></script>
 </head>
-<body class="management-page obsidian">
+<body class="management-page watch-ui">
   <header class="topbar">
     <a class="brand" href="/" id="home">
       <span class="brand-icon" aria-hidden="true">
@@ -21,6 +22,7 @@
       fiora<span class="brand-sub">WATCH</span>
     </a>
     <div class="header-actions">
+      <button type="button" class="theme-button" hidden>主题</button>
       <a id="back" class="quiet nav-pill" href="/">返回放映室 ↗</a>
     </div>
   </header>
