@@ -28,14 +28,16 @@ does not assert an open-source license. Review that status before redistribution
 
 No girigiri initialization/analytics script is executed. Local `atom-adapter.js`
 creates the player, and `danmaku.js` displays escaped live chat messages. The
-adapter locks local playback rate at 1 to maintain the shared room clock.
+adapter locks playback at 1× except during a 3× touch hold. Releasing the
+hold sends one seek to the room. Cancellation restores the shared clock.
 The unused Web Audio enhancement plugin is skipped too, avoiding silent audio
 when an external progressive MP4 cannot be used as a CORS-enabled audio source.
 
 Additional Watch compatibility behavior:
 
-- Mobile taps on the video toggle play/pause; double taps toggle fullscreen.
-  Existing video-only gesture bindings preserve independent control/menu clicks.
+- Watch handles touch input on the video in `video-gestures.js`. A double tap
+  toggles playback, a single tap toggles overlay controls or inline playback.
+  Timeline drags and menu clicks remain independent.
 - The adapter forwards native `timeupdate` and `seeked` events to Atom so room
   seeks update the timeline while paused; listeners are removed on destruction.
 - Keyboard handling prevents defaults only for registered player shortcuts and

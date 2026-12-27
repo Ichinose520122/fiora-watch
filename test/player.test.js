@@ -81,6 +81,16 @@ test('brief stalls and buffered seeks do not flash the loading overlay', t => {
   assert.equal(f.get('player-loading').hidden, true);
 });
 
+test('playback failure restores hidden fullscreen controls', async () => {
+  const f = fixture();
+  f.controls.begin({ kind: 'mp4' }, 1);
+  await f.controls.toggleFullscreen();
+  f.controls.toggleOverlay();
+  assert.equal(f.get('player-shell').classList.contains('overlay-hidden'), true);
+  f.controls.fail();
+  assert.equal(f.get('player-shell').classList.contains('overlay-hidden'), false);
+});
+
 test('playback recovery dismisses the error once video is actually playing', () => {
   const f = fixture();
   f.controls.begin({ kind: 'mp4' }, 1);
@@ -161,7 +171,7 @@ test('late subtitle response is ignored after an episode switch and requests are
     assert.deepEqual(f.get('subtitle-options').children.map(button => button.textContent), ['关闭字幕', '简体中文']);
     f.get('subtitle-options').children[1].onclick(); assert.equal(f.video.children[0].src, 'https://watch.example/new.vtt');
     const track = f.video.children[0]; f.controls.begin({ url: '/third' }, 3); track.onerror();
-    assert.equal(f.get('subtitle-button').textContent, '字幕'); assert.equal(f.get('subtitle-message').textContent, '正在读取字幕…');
+    assert.equal(f.get('subtitle-label').textContent, '字幕'); assert.equal(f.get('subtitle-message').textContent, '正在读取字幕…');
   } finally { globalThis.location = priorLocation; }
 });
 
@@ -177,6 +187,30 @@ test('subtitle failure does not stop loading the video and fallback fullscreen r
   await f.get('fullscreen').onclick(); assert.equal(f.get('player-shell').classList.contains('web-fullscreen'), true);
   assert.equal(f.get('fullscreen').attributes['aria-label'], '退出全屏');
   await f.get('fullscreen').onclick(); assert.equal(f.get('player-shell').classList.contains('web-fullscreen'), false);
+});
+
+test('landscape keeps source selection visible across rotation and media changes', () => {
+  const orientation = Object.assign(new EventTarget(), { matches: false });
+  const f = fixture(undefined, { matchMedia: query => query.includes('landscape') ? orientation : Object.assign(new EventTarget(), { matches: false }) });
+  const panel = f.get('online-panel');
+  const immersive = () => f.controls.isOverlayMode();
+  f.controls.begin({ url: '/first.mp4' }, 1);
+  panel.hidden = false;
+  panel.open = true;
+  orientation.matches = true;
+  orientation.dispatchEvent(new Event('change'));
+  assert.equal(immersive(), false);
+  f.controls.begin({ url: '/second.mp4' }, 2);
+  assert.equal(immersive(), false);
+  panel.open = false;
+  panel.dispatchEvent(new Event('toggle'));
+  assert.equal(immersive(), true);
+  f.get('overlay-back').onclick();
+  panel.open = true;
+  panel.dispatchEvent(new Event('toggle'));
+  panel.open = false;
+  panel.dispatchEvent(new Event('toggle'));
+  assert.equal(immersive(), false);
 });
 
 test('landscape keeps empty rooms accessible and Back restores the room until rotation', () => {

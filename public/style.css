@@ -441,6 +441,44 @@ h3 {
   box-shadow: var(--specular);
 }
 
+#video {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+#gesture-hint {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 25;
+  pointer-events: none;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid #ffffff25;
+  background: #060912d9;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#gesture-hint.fast-forward {
+  top: 24%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#gesture-hint.fast-forward::before {
+  content: "";
+  width: 16px;
+  height: 12px;
+  background: var(--room-accent-bright);
+  clip-path: polygon(0 0, 50% 50%, 50% 0, 100% 50%, 50% 100%, 50% 50%, 0 100%);
+}
+
 video {
   width: 100%;
   height: 100%;
@@ -3073,6 +3111,13 @@ body.player-fullscreen {
   pointer-events: auto;
 }
 
+/* Atom's mobile skin offsets the track for its own toolbar, which Watch replaces. */
+body.cinema-page .player-shell.uses-atom .atom-controls .atom-video-progress {
+  inset: 0 !important;
+  width: 100% !important;
+  min-width: 0;
+}
+
 .player-shell.uses-atom.progress-hidden .atom-controls {
   display: none;
 }
@@ -3099,6 +3144,7 @@ body.player-fullscreen {
 
 @media (pointer: coarse) and (orientation: portrait) {
   body.cinema-page .player-shell.web-fullscreen:has(#fullscreen[aria-pressed="true"]) {
+    --watch-rotated: 1;
     inset: 0 auto auto 100%;
     width: 100dvh;
     height: 100dvw;
@@ -3122,6 +3168,8 @@ body.player-fullscreen {
 }
 
 .player-shell.uses-atom .atom-layer-setting,
+.player-shell.uses-atom .atom-layer-selector,
+.player-shell.uses-atom .atom-layer-controls-top,
 .player-shell.uses-atom .atom-control-setting,
 .player-shell.uses-atom .atom-icon.setting {
   display: none !important;
@@ -3499,6 +3547,8 @@ body.cinema-page .player-shell #toggle:hover:not(:disabled) {
 
 /* Sleek Borderless Controls Strip */
 body.cinema-page .player-shell .player-controls {
+  /* The transparent top padding overlaps the timeline in fullscreen. */
+  pointer-events: none;
   border-radius: 0 0 4px 4px;
   border: 0;
   background: linear-gradient(180deg, #0d0f13 0%, #0a0c0f 100%);
@@ -3509,6 +3559,10 @@ body.cinema-page .player-shell .player-controls {
 body.cinema-page .player-shell .transport {
   gap: 8px;
   min-height: 36px;
+}
+
+body.cinema-page .player-shell:not(.overlay-hidden) .transport {
+  pointer-events: auto;
 }
 
 body.cinema-page .player-shell .icon-button {
@@ -4212,6 +4266,11 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
     box-shadow: none;
   }
 
+  /* The translated indicator is as wide as the entire progress bar. */
+  body.cinema-page .player-shell.uses-atom {
+    overflow-x: clip;
+  }
+
   body.cinema-page .screen {
     border-radius: 0;
     max-height: 36dvh;
@@ -4279,6 +4338,8 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
     right: 0;
     bottom: calc(100% + 10px);
     width: min(200px, 72vw);
+    max-height: min(56.25vw, 36dvh);
+    z-index: 26;
     border-color: rgba(255, 255, 255, 0.12);
     background: rgba(16, 16, 20, 0.96);
   }
@@ -4619,6 +4680,8 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
     right: 0;
     bottom: calc(100% + 10px);
     width: 196px;
+    max-height: min(350px, 55dvh);
+    overflow: auto;
     padding: 8px;
     border-radius: 4px;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -4632,6 +4695,18 @@ body.cinema-page .player-shell.uses-atom.overlay-hidden .atom-controls {
     width: 100%;
     max-width: none;
   }
+}
+
+/* Keep Back and Exit above Atom's error layer without covering the timeline during playback. */
+body.cinema-page .player-shell:has(#player-error:not([hidden])) :is(.player-overlay-top, .player-controls) {
+  z-index: 23;
+}
+
+/* Keep quality options inside the scrollable settings panel. */
+body.cinema-page #player-settings-button[aria-expanded=true] + .player-settings-menu #quality-menu {
+  position: static;
+  width: 100%;
+  max-height: none;
 }
 
 body.cinema-page .fiora-link-btn {

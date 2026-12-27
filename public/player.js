@@ -21,6 +21,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   const settingsMenu = element('player-settings-menu');
   const compactSettings = doc.defaultView?.matchMedia('(max-width: 760px)');
   const landscapeOverlay = doc.defaultView?.matchMedia?.('(max-height: 540px) and (orientation: landscape)');
+  const sourcePanel = element('online-panel');
   const preferenceMenus = ['quality', 'subtitle'];
   const menuSignatures = new Map();
   let generation = 0; let media; let hls; let dash; let externalTrack; let subtitleRequest;
@@ -33,7 +34,9 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
 
   let landscapeDismissed = false;
   function updateLandscapeLayout() {
-    doc.body.classList.toggle('landscape-cinema', Boolean(media && landscapeOverlay?.matches && !landscapeDismissed));
+    // On compact screens the open picker replaces the player.
+    const selecting = sourcePanel?.open && !sourcePanel.hidden;
+    doc.body.classList.toggle('landscape-cinema', Boolean(media && landscapeOverlay?.matches && !landscapeDismissed && !selecting));
   }
   const isOverlayMode = () => Boolean(doc.fullscreenElement === shell || doc.webkitFullscreenElement === shell || shell.classList.contains('web-fullscreen') || doc.body.classList.contains('landscape-cinema'));
   const hasOpenMenu = () => settingsOpen || preferenceMenus.some(name => !element(`${name}-menu`).hidden);
@@ -43,7 +46,7 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   }
   function scheduleOverlayHide() {
     clearTimeout(overlayTimer);
-    if (!isOverlayMode() || video.paused || hasOpenMenu() || progressPointer !== undefined) return;
+    if (!isOverlayMode() || error || video.paused || hasOpenMenu() || progressPointer !== undefined) return;
     overlayTimer = setTimeout(() => { if (isOverlayMode() && !video.paused && !hasOpenMenu()) setOverlayHidden(true); }, 3800);
   }
   function revealOverlay({ autoHide = true } = {}) {
@@ -143,7 +146,9 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     });
     subtitleItems.push(...backendSubtitles.map(item => ({ ...item, id: `external:${item.id}`, kind: 'external' })));
     const selected = subtitleItems.find(item => item.id === subtitle);
-    element('subtitle-button').textContent = selected ? `字幕 · ${selected.label}` : '字幕';
+    const label = selected ? `字幕 · ${selected.label}` : '字幕';
+    element('subtitle-label').textContent = label;
+    element('subtitle-button').setAttribute('aria-label', label);
     element('subtitle-button').classList.toggle('selected', Boolean(selected));
     menu('subtitle', [{ id: 'off', label: '关闭字幕' }, ...subtitleItems], selected ? subtitle : 'off', chooseSubtitle,
       subtitleState || (!media ? '' : !subtitleItems.length && ready ? '暂无外挂字幕' : !subtitleItems.length ? '正在读取字幕…' : ''));
@@ -213,7 +218,11 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
     });
     player.on(names.MANIFEST_PARSED, () => { if (token === generation && hls === player) { applyInitialQuality(); restoreSubtitle(); } });
   }
-  function fail(text = '影片加载失败') { error = true; loading(''); element('player-error').hidden = false; element('player-error-text').textContent = text; }
+  function fail(text = '影片加载失败') {
+    error = true; loading('');
+    element('player-error').hidden = false; element('player-error-text').textContent = text;
+    revealOverlay({ autoHide: false });
+  }
   settingsButton.onclick = () => setSettings(!settingsOpen);
   compactSettings?.addEventListener('change', () => {
     const focusInSettings = doc.activeElement === settingsButton || settingsMenu.contains(doc.activeElement);
@@ -332,11 +341,14 @@ export function createPlayer({ video, document: doc = document, subtitles, notif
   };
   const controlsBar = element('player-controls') || shell.querySelector?.('.player-controls');
   controlsBar?.addEventListener?.('pointerdown', () => { if (isOverlayMode()) revealOverlay(); }, true);
+  function syncLandscapeOverlay() {
+    updateLandscapeLayout();
+    revealOverlay({ autoHide: isOverlayMode() });
+  }
+  sourcePanel?.addEventListener('toggle', syncLandscapeOverlay);
   landscapeOverlay?.addEventListener?.('change', () => {
     landscapeDismissed = false;
-    updateLandscapeLayout();
-    if (isOverlayMode()) revealOverlay();
-    else { clearTimeout(overlayTimer); setOverlayHidden(false); }
+    syncLandscapeOverlay();
   });
   doc.addEventListener('fullscreenchange', updateFullscreen); doc.addEventListener('webkitfullscreenchange', updateFullscreen);
   screen.addEventListener('pointerenter', event => {

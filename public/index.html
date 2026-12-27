@@ -64,6 +64,7 @@
           <div id="player-screen" class="screen">
             <div id="danmaku-layer"></div>
             <video id="video" playsinline preload="auto"></video>
+            <div id="gesture-hint" role="status" hidden></div>
 
             <div id="overlay-top" class="player-overlay-top">
               <button id="overlay-back" class="overlay-pill overlay-back" type="button" aria-label="返回">
@@ -118,7 +119,8 @@
                 <button id="mute-toggle" class="volume-icon" type="button" aria-label="静音" title="静音">
                   <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M3 6.2h2.4L8.8 3.5v9L5.4 9.8H3V6.2Z" fill="currentColor"/>
-                    <path d="M11.2 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                    <path class="sound-on" d="M11.2 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                    <path class="sound-off" d="m11 6 4 4m0-4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
                   </svg>
                 </button>
                 <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8">
@@ -126,7 +128,13 @@
 
               <div class="player-settings">
                 <div id="subtitle-setting" class="player-setting subtitle-setting">
-                  <button id="subtitle-button" class="setting-button subtitle-trigger" type="button" aria-label="字幕" aria-haspopup="menu" aria-controls="subtitle-menu" aria-expanded="false">字幕</button>
+                  <button id="subtitle-button" class="setting-button subtitle-trigger" type="button" aria-label="字幕" aria-haspopup="menu" aria-controls="subtitle-menu" aria-expanded="false">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                      <rect x="1.8" y="3.5" width="16.4" height="13" rx="2.5"/>
+                      <path d="M5 9h2m3 0h5M5 12.5h5m3 0h2"/>
+                    </svg>
+                    <span id="subtitle-label">字幕</span>
+                  </button>
                   <div id="subtitle-menu" class="player-menu" role="menu" aria-label="字幕" hidden>
                     <div id="subtitle-options"></div>
                     <p id="subtitle-message" class="player-menu-message"></p>
@@ -152,7 +160,8 @@
 
               <button id="fullscreen" class="icon-button" type="button" aria-label="全屏" aria-pressed="false" title="全屏">
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path class="expand-icon" d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path class="shrink-icon" d="M2 6h4V2m4 0v4h4m0 4h-4v4m-4 0v-4H2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
               </button>
             </div>

@@ -77,7 +77,7 @@ body.watch-ui .brand-icon, .watch-ui .entry-brand i {
 body.watch-ui:is(.cinema-page,.management-page) :is(
   #entry-actions a, #entry-actions button, #empty a,
   .header-actions .nav-pill, #logout, #toggle-chat, #audience-button, #audience button,
-  #send-comment, #toggle, #fullscreen, #player-settings-button, #retry-player,
+  #send-comment, #toggle, #fullscreen, #mute-toggle, #player-settings-button, #retry-player,
   #unmute, #join, #overlay-back, .player-shell .setting-button, .room-panel-switch button,
   .movie-meta-actions button, .episode-navigation button, button.episode,
   .management button:not(.catalog-card,.queue-grip), .cinema-discovery button:not(.catalog-card,.queue-grip)
@@ -98,7 +98,7 @@ body.watch-ui:is(.cinema-page,.management-page) :is(
 
   /* The transport strip and navigation share one surface until selected. */
   &:is(.quiet, .nav-pill, .tabs button, .settings-switch button, .setting-button,
-       #fullscreen, #player-settings-button, #toggle-chat, #logout) {
+       #fullscreen, #mute-toggle, #player-settings-button, #toggle-chat, #logout) {
     --surface: transparent;
     --edge: transparent;
     --ink-button: #c1cbe0;
@@ -157,9 +157,47 @@ body.watch-ui:is(.cinema-page,.management-page) :is(
 }
 body.watch-ui #entry-actions :is(button,a) { border-radius: 10px; }
 body.watch-ui #entry-actions a span { color: inherit; font-size: 19px; }
-body.watch-ui .player-shell .volume-icon { color: #c1cbe0; }
-body.watch-ui .player-shell .volume-icon.muted { color: var(--danger); }
+body.watch-ui .player-shell #mute-toggle.muted { --ink-button: var(--primary); }
+#mute-toggle:not(.muted) .sound-off, #mute-toggle.muted .sound-on,
+#fullscreen[aria-pressed=false] .shrink-icon, #fullscreen[aria-pressed=true] .expand-icon,
+#subtitle-button svg { display: none; }
 body.watch-ui .player-shell .setting-button { padding-inline: 9px; }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 540px) {
+  body.watch-ui .player-shell .transport {
+    --hit-size: clamp(36px, 10.5vw, 44px);
+    gap: clamp(3px, 1.2vw, 8px);
+  }
+  body.watch-ui .player-shell .transport :is(#toggle, #mute-toggle, #subtitle-button, #player-settings-button, #fullscreen) {
+    display: inline-grid;
+    place-items: center;
+    width: var(--hit-size);
+    height: var(--hit-size);
+    min-height: var(--hit-size);
+    flex: none;
+    padding: 0;
+    border-radius: 10px;
+    touch-action: manipulation;
+  }
+  body.watch-ui #player-controls .transport :is(#mute-toggle, #subtitle-button, #player-settings-button, #fullscreen):not(.selected, [aria-pressed=true], [aria-expanded=true]) {
+    --surface: #ffffff0c;
+    --edge: #ffffff12;
+    --ink-button: #e1e8f5;
+  }
+  body.watch-ui .player-shell .transport #toggle svg { width: 24px; height: 24px; }
+  body.watch-ui .player-shell .transport :is(#mute-toggle, #subtitle-button, #player-settings-button, #fullscreen) svg {
+    display: block;
+    width: 20px;
+    height: 20px;
+  }
+  body.watch-ui .player-shell .transport #subtitle-label { display: none; }
+  body.watch-ui .player-shell .transport .player-settings { gap: inherit; }
+  body.watch-ui .player-shell .transport .volume { width: auto; padding: 0; flex: none; }
+  body.watch-ui .player-shell .transport .volume input { display: none; }
+  body.watch-ui .player-shell .transport #time { padding-inline: 2px; font-variant-numeric: tabular-nums; }
+  body.watch-ui .player-shell .player-settings-menu .setting-button { min-height: 40px; }
+  body.watch-ui .player-shell :is(.player-settings-menu, .player-menu) { border-radius: 12px; }
+  body.watch-ui .player-shell .player-menu button { min-height: 40px; border-radius: 8px; }
+}
 body.watch-ui .management .tabs button { min-height: 40px; }
 body.watch-ui .management .settings-switch { gap: 6px; }
 @media (max-width: 420px) {

@@ -20,7 +20,7 @@ async function reportBuffering() {
   if (room === 'public' || !bufferClient || events?.readyState !== 1 || !state?.media || bufferRequest) return;
   const revision = state.revision;
   const now = performance.now();
-  const waiting = enabled && !document.hidden && !state.paused && !mediaFailed && !video.error &&
+  const waiting = enabled && !document.hidden && !state.paused && !mediaFailed && !video.error && !atomShell.gestures?.boosting &&
     !video.ended && !locallySeeking && video.readyState < 3;
   if (!waiting) waitSince = undefined;
   else waitSince ??= now;
@@ -39,7 +39,9 @@ let viewerSignature = '';
 const discovery = createDiscovery({ api, getState: () => state, select: selectMedia });
 const atomShell = mountAtomPlayer({
   requestControl: requestPlayerControl,
-  onTap: () => player.toggleOverlay?.(),
+  canSeek: () => enabled && state?.canControl && state.media && !state.buffering && !mediaFailed &&
+    !episodeBusy && !controlBusy && !locallySeeking && !startDelay() && video.readyState >= 1,
+  onTap: () => player.isOverlayMode() ? player.toggleOverlay() : togglePlayback(),
   isTouchOverlay: () => Boolean(player.isOverlayMode?.()),
 });
 const video = atomShell.video;
@@ -93,7 +95,7 @@ function synchronize({ forceSeek = false } = {}) {
   // An older room snapshot must not seek a requested replay back to the ending.
   if (replayPending()) return;
   if (state.paused || state.buffering || delay > 0) video.pause();
-  if (video.readyState < 1 || locallySeeking) return;
+  if (video.readyState < 1 || locallySeeking || atomShell.gestures?.boosting) return;
   const goal = Math.min(target(), Number.isFinite(video.duration) ? video.duration : Infinity);
   const drift = Math.abs(video.currentTime - goal);
   // A stalled decoder needs time to fill its buffer. Repeated clock corrections discard that work.
@@ -124,6 +126,7 @@ async function playLocal({ manual = false } = {}) {
   }
 }
 function loadMedia(source, { preserve = false } = {}) {
+  atomShell.gestures?.cancel();
   clearTimeout(startupTimer); armStartup = undefined;
   const generation = ++sourceGeneration; activeSource = source; playAttempt += 1; applying = false;
   mediaFailed = false; waitSince = undefined;
@@ -240,6 +243,10 @@ function receive(next) {
   const timelineChanged = state && next.revision > state.revision && next.mediaVersion === state.mediaVersion &&
     (((next.paused || !state.paused) && next.position !== state.position) ||
       next.position < state.position || (state.ended && !next.ended));
+  if (timelineChanged || (state?.canControl && !next.canControl) || (state && next.paused !== state.paused) ||
+      (atomShell.gestures?.boosting && (next.buffering || next.ended))) {
+    atomShell.gestures?.cancel();
+  }
   state = next; receivedAt = performance.now();
   if (!next.canControl || !next.media) queuedPlayback = undefined;
   if (!next.canControl && locallySeeking) {
@@ -345,6 +352,7 @@ function togglePlayback() {
   queuePlayback('toggle');
 }
 function requestPlayerControl(command, position) {
+  if (command === 'boost-cancel') { pendingSeek = true; return; }
   if (!state?.media || !activeSource || episodeBusy) return;
   if (['toggle', 'play', 'pause'].includes(command)) { queuePlayback(command); return; }
   if (!state.canControl) return;
@@ -363,7 +371,7 @@ function requestPlayerControl(command, position) {
     const value = Math.max(0, Math.min(position, Number.isFinite(video.duration) ? video.duration : position));
     clearTimeout(seekTimer); seekDragging = false; locallySeeking = true;
     // Keep the released handle at the user's destination while the room confirms it.
-    video.currentTime = value;
+    if (video.currentTime !== value) video.currentTime = value;
     const commit = () => {
       if (generation !== sourceGeneration || sequence !== seekSequence) return;
       if (controlBusy) { seekTimer = setTimeout(commit, 100); return; }
@@ -397,6 +405,7 @@ try {
 video.volume = preferredVolume;
 function updateVolume() {
   volume.value = String(video.muted ? 0 : video.volume);
+  $('mute-toggle')?.setAttribute('aria-label', video.muted || video.volume === 0 ? '取消静音' : '静音');
   $('mute-toggle')?.classList?.toggle?.('muted', Boolean(video.muted || video.volume === 0));
   if (!video.muted) { autoMuted = false; $('unmute').hidden = true; }
 }

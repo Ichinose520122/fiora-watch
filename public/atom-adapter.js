@@ -1,9 +1,12 @@
-// Atom supplies video gestures and seeking. Watch owns the shared toolbar and room state.
-export function mountAtomPlayer({ requestControl, onTap, isTouchOverlay, document: doc = document }) {
+import { bindVideoGestures } from './video-gestures.js';
+
+// Atom supplies the timeline and desktop controls. Watch owns touch gestures and room state.
+export function mountAtomPlayer({ requestControl, canSeek, onTap, isTouchOverlay, document: doc = document }) {
   const shell = doc.getElementById('player-shell');
   const original = doc.getElementById('video');
   const mount = doc.createElement('div'); mount.id = 'atom-mount';
   const screen = original.parentElement;
+  const bindTouch = video => bindVideoGestures({ video, screen, requestControl, canSeek, onTap });
   let atom; let fullscreenRequest; let lastPointerType = 'mouse';
   const isFullscreen = () => doc.fullscreenElement === shell || doc.webkitFullscreenElement === shell || shell.classList.contains('web-fullscreen');
   screen.addEventListener('pointerdown', event => { lastPointerType = event.pointerType || 'mouse'; }, true);
@@ -27,9 +30,10 @@ export function mountAtomPlayer({ requestControl, onTap, isTouchOverlay, documen
     });
     const video = atom.player.template.$video;
     original.remove(); video.id = 'video';
-    // Individual speed changes break a shared room's clock (including mobile long press).
+    // Only a held gesture may temporarily depart from the shared clock.
+    const gestures = bindTouch(video);
     const rate = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
-    Object.defineProperty(video, 'playbackRate', { configurable: true, get() { return rate.get.call(this); }, set() { rate.set.call(this, 1); } });
+    Object.defineProperty(video, 'playbackRate', { configurable: true, get() { return rate.get.call(this); }, set() { rate.set.call(this, gestures.boosting ? 3 : 1); } });
     // Room synchronization seeks the native video even while playback is paused.
     // Atom's animation loop only updates its timeline while playing.
     const updateTimeline = () => atom.emit('timeUpdate', video.currentTime, video.duration);
@@ -46,7 +50,7 @@ export function mountAtomPlayer({ requestControl, onTap, isTouchOverlay, documen
     // Touch gestures and desktop controls are both routed through watchControl.
     // Programmatic DASH/HLS actions use the native video and never issue room commands.
     return {
-      video, active: true,
+      video, gestures, active: true,
       setFullscreen(handler) { fullscreenRequest = async () => { await handler(); updateFullscreen(); }; },
       reset() { atom.player.error = false; atom.loading = false; atom.player.hover = true; },
       update(state) {
@@ -58,6 +62,6 @@ export function mountAtomPlayer({ requestControl, onTap, isTouchOverlay, documen
     mount.remove(); shell.classList.remove('uses-atom');
     if (!original.isConnected) screen.prepend(original);
     console.warn('Atom initialization failed; using Watch controls.', error);
-    return { video: original, active: false, setFullscreen() {}, reset() {}, update() {} };
+    return { video: original, gestures: bindTouch(original), active: false, setFullscreen() {}, reset() {}, update() {} };
   }
 }
